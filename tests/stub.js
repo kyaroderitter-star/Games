@@ -1,0 +1,3 @@
+Pauze.register({id:'torens',name:'Torens',kind:'daily',color:'#7b5cff',tagline:'test',icon:'<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="20" fill="#fff"/></svg>',par:[60,120,200],howTo:'<p>x</p>',
+mount(el,ctx){el.innerHTML='<button id="solve">solve '+ctx.seed+'</button>';el.querySelector('#solve').onclick=()=>ctx.finish();return{destroy(){},reset(){},hint(){return true}}}});
+Pauze.register({id:'sprint',name:'Sprint',kind:'arcade',color:'#ff5b3a',tagline:'run',icon:'',mount(el,ctx){el.innerHTML='<button id="go">end</button>';el.querySelector('#go').onclick=()=>ctx.finish({score:123});return{destroy(){}}}});
