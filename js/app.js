@@ -11,7 +11,9 @@
   };
   const DAYS = ['zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag'];
   const MONTHS = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
-  const DIFF = ['', 'Makkelijk', 'Gemiddeld', 'Pittig'];
+  const DIFF = ['', 'Makkelijk', 'Gemiddeld', 'Pittig', 'Expert'];
+  // Games with `expert: true` get a level 4: every Sunday's daily, and selectable in practice.
+  const gameDiff = (g, date) => { const d = P.difficulty(date); return d === 3 && g.expert && P.parseDate(date).getDay() === 0 ? 4 : d; };
   const fmtDate = (s) => { const d = P.parseDate(s); return DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()]; };
   const shortDate = (s) => { const d = P.parseDate(s); return d.getDate() + ' ' + MONTHS[d.getMonth()].slice(0, 3); };
   const dailies = () => P.games.filter((g) => g.kind === 'daily');
@@ -273,7 +275,8 @@
      Scoring & leaderboards
      ========================================================= */
   function dailyPoints(g, diff, r) {
-    const par = (g.par || [90, 180, 300])[diff - 1] || 180;
+    const pars = g.par || [90, 180, 300];
+    const par = pars[diff - 1] || pars[pars.length - 1] * 1.6 || 180;
     if (r.f) return 0;
     const s = Math.max(1, r.t / 1000);
     return Math.max(10, Math.round(40 + 60 * Math.min(1, par / s)) - 10 * (r.h | 0) - 2 * (r.m | 0));
@@ -576,7 +579,7 @@
     const days = [];
     for (let d = today, i = 0; d >= P.EPOCH && i < 90; d = P.addDays(d, -1), i++) days.push(d);
     view.innerHTML = '<div class="wrap"><div class="gtop"><a class="back" href="#profiel" aria-label="Terug">←</a><div class="gname">' + icon(g) + '<div><h1>' + esc(g.name) + '</h1><small>Archief</small></div></div><a class="btn primary" href="#oefen-' + esc(g.id) + '">Oneindig oefenen</a></div><div class="arch" style="padding-bottom:40px">' +
-      days.map((d) => { const s = dailyStatus(g, d); return '<a href="#dag-' + esc(g.id) + '-' + d + '" class="' + (s.done ? 'done' : '') + '"><b>#' + P.puzzleNo(d) + ' · ' + esc(shortDate(d)) + '</b><small>' + (s.done ? '✓ ' + P.fmtTime(s.t) : s.busy ? 'Bezig' : DIFF[P.difficulty(d)]) + (d === today ? ' · vandaag' : '') + '</small></a>'; }).join('') + '</div></div>';
+      days.map((d) => { const s = dailyStatus(g, d); return '<a href="#dag-' + esc(g.id) + '-' + d + '" class="' + (s.done ? 'done' : '') + '"><b>#' + P.puzzleNo(d) + ' · ' + esc(shortDate(d)) + '</b><small>' + (s.done ? '✓ ' + P.fmtTime(s.t) : s.busy ? 'Bezig' : DIFF[gameDiff(g, d)]) + (d === today ? ' · vandaag' : '') + '</small></a>'; }).join('') + '</div></div>';
   }
 
   /* ---------- daily puzzle frame ---------- */
@@ -591,7 +594,7 @@
         LS.set('pz:practice:' + g.id, pr);
       }
       seed = pr.seed; diff = pr.diff;
-    } else { seed = dailySeed(g, date); diff = P.difficulty(date); }
+    } else { seed = dailySeed(g, date); diff = gameDiff(g, date); }
     const key = progKey(g, seed);
     const prog = LS.get(key, null) || { elapsed: 0, data: null, done: false, hints: 0, mistakes: 0 };
     const label = isPractice ? 'Oefenpuzzel · ' + DIFF[diff] : '#' + P.puzzleNo(date) + ' · ' + (date === today ? 'vandaag' : shortDate(date)) + ' · ' + DIFF[diff];
@@ -652,7 +655,7 @@
       let h = '';
       if (prog.done) h += '<div class="banner"><span><b>' + (prog.failed ? 'Niet gelukt' : 'Opgelost in ' + P.fmtTime(prog.elapsed)) + '</b>' + (isPractice ? '' : '<br><small>' + esc(rankText(boardDaily(g.id, date))) + '</small>') + '</span><button class="btn" id="bRes">Resultaat</button></div>';
       if (isPractice) {
-        h += '<div class="panel"><h3>Oefenen</h3><p class="empty">Elke oefenpuzzel is nieuw en willekeurig. Kies een niveau:</p><div class="diffs">' + [1, 2, 3].map((d) => '<button class="tab" data-d="' + d + '" aria-pressed="' + (d === diff) + '">' + DIFF[d] + '</button>').join('') + '</div><div class="row"><button class="btn primary" id="bNew">Nieuwe puzzel</button></div></div>';
+        h += '<div class="panel"><h3>Oefenen</h3><p class="empty">Elke oefenpuzzel is nieuw en willekeurig. Kies een niveau:</p><div class="diffs">' + (g.expert ? [1, 2, 3, 4] : [1, 2, 3]).map((d) => '<button class="tab" data-d="' + d + '" aria-pressed="' + (d === diff) + '">' + DIFF[d] + '</button>').join('') + '</div><div class="row"><button class="btn primary" id="bNew">Nieuwe puzzel</button></div></div>';
       } else {
         h += '<div class="panel"><h3>Snelste collega\u2019s ' + (date === today ? 'vandaag' : 'op ' + esc(shortDate(date))) + '</h3>' + boardHTML(boardDaily(g.id, date), (r) => P.fmtTime(r.e.t), { sub: (r) => r.e.p + ' pt', empty: date === today ? 'Nog niemand opgelost. Pak de eerste plek!' : 'Geen tijden voor deze dag.' }) + '</div>';
         if (date !== today) h += '<p class="empty">Archiefpuzzels tellen niet mee voor de ranglijst.</p>';

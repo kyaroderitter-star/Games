@@ -25,6 +25,7 @@ Pauze.register({
   color: '#7b5cff',          // flat brand colour for the icon tile (white icon art must read on it)
   icon: '<svg viewBox="0 0 64 64">…</svg>',  // original inline SVG, no width/height attrs, mostly white/light shapes
   par: [60, 120, 210],       // daily only: seconds for full speed bonus at difficulty 1/2/3
+  expert: false,             // daily only, optional: true adds difficulty 4 'Expert' (every Sunday's daily + practice); then par needs 4 values
   howTo: '<p>…</p><ul><li>…</li></ul>',      // static Dutch HTML: rules + controls (mouse, touch, keyboard)
   mount(el, ctx) { …; return { destroy(), reset(), hint(), undo() }; },
   // Daily puzzles SHOULD also expose pure functions for tests:
