@@ -73,25 +73,6 @@
     let stamp = 0;
     const seenS = new Int32Array(N);
 
-    function connected(cur, remaining) {
-      // all unvisited cells reachable from cur through unvisited cells?
-      stamp++;
-      let sp = 0, got = 0;
-      const a = adj[cur];
-      for (let i = 0; i < a.length; i++) {
-        const v = a[i];
-        if (!vis[v] && seenS[v] !== stamp) { seenS[v] = stamp; stack[sp++] = v; got++; }
-      }
-      while (sp) {
-        const u = stack[--sp];
-        const au = adj[u];
-        for (let i = 0; i < au.length; i++) {
-          const v = au[i];
-          if (!vis[v] && seenS[v] !== stamp) { seenS[v] = stamp; stack[sp++] = v; got++; }
-        }
-      }
-      return got === remaining;
-    }
     function degOk(prev, cur) {
       const a = adj[prev];
       for (let i = 0; i < a.length; i++) {
@@ -101,6 +82,25 @@
         const au = adj[u];
         for (let j = 0; j < au.length; j++) { const w = au[j]; if (!vis[w] || w === cur) d++; }
         if (d < (u === end ? 1 : 2)) return false;
+        if (d === 2 && u !== end) {
+          // u now has exactly two ways left, so both are its route neighbours. A free cell that is
+          // demanded like that by three cells (two if it is the end) can never satisfy them all.
+          for (let j = 0; j < au.length; j++) {
+            const x = au[j];
+            if (vis[x]) continue;
+            let dem = 0;
+            const ax = adj[x];
+            for (let k = 0; k < ax.length; k++) {
+              const y = ax[k];
+              if (vis[y] || y === end) continue;
+              let dy = 0;
+              const ay = adj[y];
+              for (let m = 0; m < ay.length; m++) { const w = ay[m]; if (!vis[w] || w === cur) dy++; }
+              if (dy === 2) dem++;
+            }
+            if (dem > (x === end ? 1 : 2)) return false;
+          }
+        }
       }
       return true;
     }
@@ -142,6 +142,59 @@
       }
       return false;
     }
+    // Articulation test (Tarjan) on H = free cells + head. The rest of the route is a Hamiltonian path
+    // of H from the head to `end`, so: H must be connected, the head may not split it, and any part that
+    // hangs off a single cell (a pocket the route can enter but never leave) must contain the end.
+    const disc = new Int32Array(N), low = new Int32Array(N), itS = new Uint8Array(N), mark = new Int32Array(N);
+    // flat adjacency (4 slots per cell) for the hot loops
+    const AD = new Int16Array(N * 4), DG = new Uint8Array(N);
+    for (let i = 0; i < N; i++) { DG[i] = adj[i].length; for (let k = 0; k < DG[i]; k++) AD[i * 4 + k] = adj[i][k]; }
+    let mstamp = 0;
+    function articOk(root, remaining) {
+      mstamp++;
+      let time = 1, sp = 1, kids = 0;
+      stack[0] = root; itS[0] = 0; mark[root] = mstamp; disc[root] = low[root] = 1;
+      while (sp) {
+        const u = stack[sp - 1];
+        const it = itS[sp - 1];
+        if (it < DG[u]) {
+          itS[sp - 1] = it + 1;
+          const w = AD[u * 4 + it];
+          if (vis[w] && w !== root) continue;
+          if (mark[w] !== mstamp) {
+            mark[w] = mstamp; disc[w] = low[w] = ++time;
+            if (u === root) kids++;
+            stack[sp] = w; itS[sp] = 0; sp++;
+          } else if (disc[w] < low[u]) low[u] = disc[w];
+        } else if (--sp) {
+          const p = stack[sp - 1];
+          if (low[u] < low[p]) low[p] = low[u];
+          // u's subtree = everything discovered since u; it hangs off p alone -> it must hold the end
+          if (p !== root && low[u] >= disc[p] && !(mark[end] === mstamp && disc[end] >= disc[u])) return false;
+        }
+      }
+      return kids <= 1 && time - 1 === remaining;
+    }
+    // The way to the next number may not run through any other number (they would come out of order).
+    const cellK = new Int16Array(K + 2).fill(-1);
+    for (let i = 0; i < N; i++) if (cp[i]) cellK[cp[i]] = i;
+    function nextReachable(root, next) {
+      if (next > K) return true;
+      const goal = cellK[next];
+      stamp++;
+      let sp = 1;
+      stack[0] = root; seenS[root] = stamp;
+      while (sp) {
+        const u = stack[--sp], o = u * 4, du = DG[u];
+        for (let i = 0; i < du; i++) {
+          const w = AD[o + i];
+          if (w === goal) return true;
+          if (vis[w] || cp[w] || seenS[w] === stamp) continue;
+          seenS[w] = stamp; stack[sp++] = w;
+        }
+      }
+      return false;
+    }
     function dfs(cur, depth, next) {
       if (++out.nodes > budget) { out.aborted = true; return; }
       if (depth === N) {
@@ -169,7 +222,9 @@
         if (c && c !== next) continue;
         if (v === end && depth + 1 !== N) continue;
         vis[v] = 1; path[depth] = v;
-        if (depth + 1 === N || (degOk(cur, v) && (!maySplit(cur, v) || connected(v, N - depth - 1)))) dfs(v, depth + 1, c ? next + 1 : next);
+        const nx = c ? next + 1 : next;
+        // the expensive global tests only run when the local picture says the free area may have changed shape
+        if (depth + 1 === N || (degOk(cur, v) && (!maySplit(cur, v) || (articOk(v, N - depth - 1) && nextReachable(v, nx))))) dfs(v, depth + 1, nx);
         vis[v] = 0;
         if (out.count >= cap || out.aborted) return;
       }
@@ -196,19 +251,21 @@
     return cp;
   }
 
-  const SIZES = [null, [5, 6], [6, 7], [7, 8]];
-  function targets(n, d) {
-    // [min, max] number of checkpoints
-    if (d === 1) return n <= 5 ? [8, 10] : [10, 12];
-    if (d === 2) return n <= 6 ? [8, 10] : [8, 10];
-    return n <= 7 ? [6, 8] : [7, 8];
-  }
-  const WALLS = [null, [0, 0], [0, 2], [2, 3]];
-  const SEARCH_BUDGET = 250000, BUILD_BUDGET = 700000;
+  /* Per-difficulty knobs. cps: [min, max] numbers; walls: [min, max] random starting walls (only kept
+     when they do real work); cap: max walls; wallP: chance to cut an alternative solution with a wall
+     instead of a number; extra: numbers above target to start from; budgets are search-node counts
+     (deterministic, so the worst case stays fast without using wall time). */
+  const CFG = [null,
+    { sizes: [5, 6], cps: (n) => (n <= 5 ? [8, 10] : [10, 12]), walls: [0, 0], cap: 0, wallP: 0, extra: 3, dense: 99, sb: 250000, bb: 700000, total: 700000, swap: 0 },
+    { sizes: [6, 7], cps: () => [7, 9], walls: [1, 2], cap: 6, wallP: 0.4, extra: 3, dense: 99, sb: 250000, bb: 700000, total: 700000, swap: 2 },
+    { sizes: [8], cps: () => [5, 6], walls: [3, 5], cap: 16, wallP: 0.7, extra: 2, dense: 5, sb: 100000, bb: 600000, total: 800000, swap: 3 },
+    { sizes: [9, 10], cps: (n) => (n === 9 ? [5, 6] : [6, 7]), walls: [4, 6], cap: 24, wallP: 0.7, extra: 2, dense: 4, sb: 30000, bb: 420000, total: 650000, swap: 4, even: true },
+  ];
 
-  function build(seed, d, attempt) {
+  function build(seed, d, attempt, bb) {
+    const C = CFG[d];
     const r = P.rng(seed + '|' + d + (attempt ? '#' + attempt : ''));
-    const n = P.pick(r, SIZES[d]);
+    const n = P.pick(P.rng(seed + '|' + d + '|n'), C.sizes); // size fixed by the seed, retries keep it
     const N = n * n;
     const nb = neighbours(n);
     const path = randomPath(n, r, nb);
@@ -216,26 +273,25 @@
     path.forEach((c, i) => (pos[c] = i));
     const pathEdge = (a, b) => Math.abs(pos[a] - pos[b]) === 1;
 
-    // walls: random non-path edges
-    const [wMin, wMax] = WALLS[d];
-    const wallCap = d === 1 ? 0 : d === 2 ? 5 : n + 1;
+    // walls: a few random non-path edges to start with (kept apart so they read as separate pieces)
     const walls = [];
     const wset = new Set();
+    const addWall = (e) => { walls.push(e); wset.add(wkey(e[0], e[1])); };
+    const dropWall = (e) => { walls.splice(walls.indexOf(e), 1); wset.delete(wkey(e[0], e[1])); };
     const cand = [];
     for (let i = 0; i < N; i++) for (const j of nb[i]) if (i < j && !pathEdge(i, j)) cand.push([i, j]);
-    const nW = P.randInt(r, wMin, wMax);
+    const nW = P.randInt(r, C.walls[0], C.walls[1]);
     for (const e of P.shuffle(r, cand)) {
       if (walls.length >= nW) break;
-      // keep walls apart a little so they read as distinct pieces
       const near = walls.some(([a, b]) => a === e[0] || a === e[1] || b === e[0] || b === e[1]);
-      if (near) continue;
-      walls.push(e); wset.add(wkey(e[0], e[1]));
+      if (!near) addWall(e);
     }
+    const startWalls = walls.slice();
 
     // initial checkpoints: start, end + jittered spread
-    const [tMin, tMax] = targets(n, d);
+    const [tMin, tMax] = C.cps(n);
     const target = P.randInt(r, tMin, tMax);
-    const init = Math.min(N, target + (d === 3 ? 1 : 3));
+    const init = Math.min(N, Math.max(target + C.extra, Math.round(N / C.dense)));
     const idx = new Set([0, N - 1]);
     const step = (N - 1) / (init - 1);
     for (let k = 1; k < init - 1; k++) {
@@ -243,42 +299,45 @@
       pi = Math.max(1, Math.min(N - 2, pi));
       idx.add(pi);
     }
-    // make unique
-    // node budgets keep the worst case fast; they are deterministic (node counts, not wall time)
     let spent = 0;
+    const FAIL = () => ({ fail: true, nodes: spent });
     const run = () => {
-      const res = search(n, cpFrom(path, [...idx], N), walls, 2, true, SEARCH_BUDGET);
+      const res = search(n, cpFrom(path, [...idx], N), walls, 2, true, C.sb);
       spent += res.nodes;
       return res;
     };
     const unique = (res) => res.count === 1 && !res.aborted;
+    const altOf = (res) => res.sols.find((s) => s.some((c, i) => c !== path[i]));
+    // a wall on an edge of the alternative that the true path does not use (always cuts it)
+    const cutAlt = (alt) => {
+      const opts = [];
+      for (let i = 1; i < N; i++) { const a = alt[i - 1], b = alt[i]; if (!pathEdge(a, b) && !wset.has(wkey(a, b))) opts.push([a, b]); }
+      if (!opts.length) return null;
+      const e = P.pick(r, opts);
+      addWall(e);
+      return e;
+    };
+
+    // 1. make it unique: cut alternative solutions with walls or numbers
     let guard = 0;
     for (;;) {
       const res = run();
       if (unique(res)) break;
-      if (++guard > N || spent > BUILD_BUDGET) return null;
-      const alt = res.sols.find((s) => s.some((c, i) => c !== path[i]));
+      if (++guard > N || spent > bb) return FAIL();
+      const alt = altOf(res);
       if (!alt) {
-        if (!res.aborted) return null;
+        if (!res.aborted) return FAIL();
         // search too hard to settle: add a number in the middle of the widest gap and try again
         const sorted = [...idx].sort((a, b) => a - b);
         let gi = 0;
         for (let i = 1; i < sorted.length; i++) if (sorted[i] - sorted[i - 1] > sorted[gi + 1] - sorted[gi]) gi = i - 1;
         const mid = (sorted[gi] + sorted[gi + 1]) >> 1;
-        if (mid <= sorted[gi]) return null;
+        if (mid <= sorted[gi]) return FAIL();
         idx.add(mid);
         continue;
       }
-      const diffs = [];
-      for (let i = 1; i < N; i++) if (alt[i] !== path[i]) diffs.push(i);
-      const useWall = walls.length < wallCap - 3 && r() < 0.4;
-      if (useWall) {
-        // cut an edge of the alternative that is not on the true path
-        const opts = [];
-        for (let i = 1; i < N; i++) { const a = alt[i - 1], b = alt[i]; if (!pathEdge(a, b) && !wset.has(wkey(a, b))) opts.push([a, b]); }
-        if (opts.length) { const e = P.pick(r, opts); walls.push(e); wset.add(wkey(e[0], e[1])); continue; }
-      }
-      // checkpoint on a cell whose segment differs in the alternative (guaranteed to cut it)
+      if (walls.length < C.cap - 3 && r() < C.wallP && cutAlt(alt)) continue;
+      // number on a cell whose segment differs in the alternative (guaranteed to cut it)
       const cpCells = [...idx].map((pi) => path[pi]);
       const apos = new Int16Array(N);
       alt.forEach((c, i) => (apos[c] = i));
@@ -290,35 +349,56 @@
         for (const c of cpCells) { if (pos[c] <= pi) sT++; if (apos[c] <= apos[x]) sA++; }
         if (sT !== sA) bad.push(pi);
       }
-      const pickFrom = bad.length ? bad : diffs.filter((i) => i < N - 1 && !idx.has(i));
-      if (!pickFrom.length) return null;
-      idx.add(P.pick(r, pickFrom));
+      if (!bad.length) return FAIL();
+      idx.add(P.pick(r, bad));
     }
-    // greedy removal down to the target count; on harder levels a wall may stand in for a number
-    const cutAlt = (alt) => {
-      const opts = [];
-      for (let i = 1; i < N; i++) { const a = alt[i - 1], b = alt[i]; if (!pathEdge(a, b) && !wset.has(wkey(a, b))) opts.push([a, b]); }
-      if (!opts.length) return null;
-      const e = P.pick(r, opts);
-      walls.push(e); wset.add(wkey(e[0], e[1]));
-      return e;
-    };
-    for (const pi of P.shuffle(r, [...idx].filter((i) => i !== 0 && i !== N - 1))) {
-      if (idx.size <= target) break;
-      if (spent > BUILD_BUDGET) break;
+
+    // 2. greedy removal of numbers down to the target; a few walls may stand in for a number
+    const tryRemove = (pi) => {
       idx.delete(pi);
       let res = run();
       const added = [];
-      while (!unique(res) && walls.length < wallCap && added.length < 3 && spent <= BUILD_BUDGET) {
-        const alt = res.sols.find((s) => s.some((c, i) => c !== path[i]));
+      while (!unique(res) && walls.length < C.cap && added.length < C.swap && spent <= bb) {
+        const alt = altOf(res);
         const e = alt && cutAlt(alt);
         if (!e) break;
         added.push(e);
         res = run();
       }
-      if (!unique(res)) {
-        idx.add(pi);
-        for (const e of added) { walls.splice(walls.indexOf(e), 1); wset.delete(wkey(e[0], e[1])); }
+      if (unique(res)) return true;
+      idx.add(pi);
+      for (const e of added) dropWall(e);
+      return false;
+    };
+    if (!C.even) {
+      for (const pi of P.shuffle(r, [...idx].filter((i) => i !== 0 && i !== N - 1))) {
+        if (idx.size <= target || spent > bb) break;
+        tryRemove(pi);
+      }
+    } else {
+      // big grids: try numbers in crowded stretches first (jittered), so no test faces one huge open gap
+      const tried = new Set();
+      while (idx.size > target && spent <= bb) {
+        const sorted = [...idx].sort((a, b) => a - b);
+        let bestPi = -1, bestS = Infinity;
+        for (let i = 1; i < sorted.length - 1; i++) {
+          const pi = sorted[i];
+          if (tried.has(pi)) continue;
+          const sc = (sorted[i + 1] - sorted[i - 1]) * (0.5 + r());
+          if (sc < bestS) { bestS = sc; bestPi = pi; }
+        }
+        if (bestPi < 0) break;
+        tried.add(bestPi);
+        tryRemove(bestPi);
+      }
+    }
+    // 3. walls must do real work: walls added to cut an alternative did so when they were placed;
+    //    the random starting walls are dropped again if the puzzle stays unique without them
+    if (startWalls.length) {
+      for (const e of startWalls) {
+        if (spent > bb + C.sb) break;
+        dropWall(e);
+        if (!unique(run())) addWall(e);
       }
     }
     const sorted = [...idx].sort((a, b) => a - b);
@@ -326,15 +406,25 @@
     sorted.forEach((pi, k) => (checkpoints[path[pi]] = k + 1));
     walls.forEach((w) => w.sort((a, b) => a - b));
     walls.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    return { n, checkpoints, walls, path, k: sorted.length };
+    return { n, checkpoints, walls, path, k: sorted.length, nodes: spent, good: sorted.length <= tMax + 1 };
   }
 
   function generate(seed, difficulty) {
-    const d = Math.max(1, Math.min(3, difficulty | 0 || 2));
+    const d = Math.max(1, Math.min(4, difficulty | 0 || 2));
+    const C = CFG[d];
+    // A layout that kept too many numbers (its uniqueness was too costly to prove with fewer) is only
+    // used when the node budget for retries is spent. Budgets count search nodes: deterministic.
+    let best = null, spent = 0;
     for (let a = 0; a < 40; a++) {
-      const p = build(String(seed), d, a);
-      if (p) return p;
+      const p = build(String(seed), d, a, best ? Math.min(C.bb, C.total - spent) : C.bb);
+      spent += p.nodes;
+      if (!p.fail) {
+        if (!best || p.k < best.k) best = p;
+        if (p.good) break;
+      }
+      if (best && spent >= C.total) break;
     }
+    if (best) { delete best.nodes; delete best.good; return best; }
     // Practically unreachable: a plain, fully numbered serpentine is always unique.
     const n = 5, path = [];
     for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) path.push(a * n + (a % 2 ? n - 1 - b : b));
@@ -363,11 +453,16 @@
 .pz-pad .pd-c.flash{animation:pd-flash .7s ease-out}
 .pz-pad svg.pd-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
 .pz-pad .pd-gl{stroke:var(--line);stroke-width:.025}
-.pz-pad .pd-seg{fill:none;stroke-width:.4;stroke-linecap:butt}
+.pz-pad .pd-seg{fill:none;stroke-width:.42;stroke-linecap:butt}
+.pz-pad .pd-sh{fill:none;stroke:rgba(0,0,0,.13);stroke-width:.46;stroke-linecap:round;stroke-linejoin:round;transform:translate(0,.05px)}
 .pz-pad .pd-wall{stroke:var(--pd-wall);stroke-width:.12;stroke-linecap:round}
 .pz-pad .pd-wall.bump{animation:pd-bump .35s ease}
-.pz-pad .pd-head{fill:var(--pd-b)}
+.pz-pad .pd-head{fill:var(--pd-b);stroke:var(--card);stroke-width:.05}
 .pz-pad .pd-headdot{fill:#fff}
+.pz-pad .pd-hring{fill:none;stroke:var(--pd-b);stroke-width:.055;opacity:0;transform-box:fill-box;transform-origin:center}
+.pz-pad .pd-hring.on{animation:pd-hring 1.3s ease-out infinite}
+.pz-pad .pd-hring.still{opacity:.55}
+.pz-pad .pd-board.won .pd-segs{animation:pd-segwin 1.1s ease}
 .pz-pad .pd-cur{fill:none;stroke:var(--sun);stroke-width:.07;opacity:0}
 .pz-pad .pd-board.kb:focus .pd-cur{opacity:1}
 .pz-pad .pd-board:focus-visible:not(.kb){outline:none}
@@ -390,6 +485,8 @@
 .pz-pad .pd-msg{flex-basis:100%;min-height:1.4em;text-align:center;font-weight:600;color:var(--ink);font-size:14px;transition:opacity .2s}
 .pz-pad .pd-msg.bad{color:var(--bad)}
 .pz-pad .pd-msg.good{color:var(--good)}
+@keyframes pd-hring{0%{opacity:.75;transform:scale(.85)}100%{opacity:0;transform:scale(1.55)}}
+@keyframes pd-segwin{0%,100%{filter:none}40%{filter:brightness(1.18) saturate(1.25)}}
 @keyframes pd-shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-9%)}40%{transform:translateX(8%)}60%{transform:translateX(-6%)}80%{transform:translateX(4%)}}
 @keyframes pd-bump{0%,100%{stroke-width:.12}40%{stroke-width:.2;stroke:var(--bad)}}
 @keyframes pd-halo{0%{opacity:.75;transform:scale(1)}100%{opacity:0;transform:scale(1.7)}}
@@ -472,11 +569,12 @@
       nl += '<circle class="pd-halo" data-h="' + k + '" cx="' + cx(c) + '" cy="' + cy(c) + '" r=".31"/>' +
         '<g class="pd-n" data-k="' + k + '" style="--i:' + k + '"><circle cx="' + cx(c) + '" cy="' + cy(c) + '" r=".31"/><text x="' + cx(c) + '" y="' + (cy(c) + 0.015) + '">' + k + '</text></g>';
     }
-    svg.innerHTML = '<g>' + gl + '</g><g class="pd-segs"></g><path class="pd-pulse" pathLength="100" stroke-dasharray="14 120"/><circle class="pd-head" r=".27"/><g>' + wl + '</g><g>' + nl + '</g><circle class="pd-headdot" r=".09"/><rect class="pd-cur" width=".86" height=".86" rx=".18"/>';
+    svg.innerHTML = '<g>' + gl + '</g><g class="pd-segs"></g><path class="pd-pulse" pathLength="100" stroke-dasharray="14 120"/><circle class="pd-head" r=".29"/><g>' + wl + '</g><g>' + nl + '</g><circle class="pd-hring" r=".36"/><circle class="pd-headdot" r=".1"/><rect class="pd-cur" width=".86" height=".86" rx=".18"/>';
     board.appendChild(svg);
     const segG = svg.querySelector('.pd-segs');
     const head = svg.querySelector('.pd-head');
     const headDot = svg.querySelector('.pd-headdot');
+    const hring = svg.querySelector('.pd-hring');
     const curRect = svg.querySelector('.pd-cur');
     const pulse = svg.querySelector('.pd-pulse');
     const numEls = [], haloEls = [];
@@ -518,9 +616,9 @@
         defs += '<linearGradient id="pdg' + uid + '-' + i + '" gradientUnits="userSpaceOnUse" x1="' + cx(a) + '" y1="' + cy(a) + '" x2="' + cx(b) + '" y2="' + cy(b) + '"><stop offset="0" style="stop-color:' + mix(i - 1) + '"/><stop offset="1" style="stop-color:' + mix(i) + '"/></linearGradient>';
         segs += '<line class="pd-seg" x1="' + cx(a) + '" y1="' + cy(a) + '" x2="' + cx(b) + '" y2="' + cy(b) + '" stroke="url(#pdg' + uid + '-' + i + ')"/>';
         // disc at the segment's start vertex: round start cap (i = 1) or a seamless joint
-        dots += '<circle cx="' + cx(a) + '" cy="' + cy(a) + '" r=".2" style="fill:' + mix(i - 1) + '"/>';
+        dots += '<circle cx="' + cx(a) + '" cy="' + cy(a) + '" r=".21" style="fill:' + mix(i - 1) + '"/>';
       }
-      segs = '<defs>' + defs + '</defs>' + segs + dots;
+      segs = '<defs>' + defs + '</defs>' + (L > 1 ? '<path class="pd-sh" d="' + pathD(path) + '"/>' : '') + segs + dots;
       segG.innerHTML = segs;
       const e = end();
       head.setAttribute('cx', cx(e)); head.setAttribute('cy', cy(e));
@@ -528,6 +626,9 @@
       head.style.opacity = L > 1 ? '1' : '0';
       headDot.setAttribute('cx', cx(e)); headDot.setAttribute('cy', cy(e));
       headDot.style.opacity = L > 1 && !cp[e] && !done ? '1' : '0';
+      hring.setAttribute('cx', cx(e)); hring.setAttribute('cy', cy(e));
+      hring.classList.toggle('on', !done && !reduced);
+      hring.classList.toggle('still', !done && reduced);
       curRect.setAttribute('x', (e % n) + 0.07); curRect.setAttribute('y', ((e / n) | 0) + 0.07);
       const nx = nextNum();
       const atEnd = cp[e] === K;
@@ -607,22 +708,73 @@
     }
 
     /* ---------- pointer ---------- */
-    let drag = null; // {last, before}
-    function cellAt(e) {
+    let drag = null; // {before, id, x, y (pointer in cell units), bad (cell that last gave feedback)}
+    function ptOf(e) {
       const r = board.getBoundingClientRect();
-      const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-      if (x < 0 || y < 0 || x >= 1 || y >= 1) return -1;
-      return Math.min(n - 1, (y * n) | 0) * n + Math.min(n - 1, (x * n) | 0);
+      return [((e.clientX - r.left) / r.width) * n, ((e.clientY - r.top) / r.height) * n];
     }
-    function stepTo(c) {
-      // one orthogonal cell of a drag
-      if (path.length > 1 && c === path[path.length - 2]) return retract();
-      if (onPath[c] < 0 && adjacent(end(), c)) return tryExtend(c);
-      return false;
+    function cellOfPt(x, y) { return x < 0 || y < 0 || x >= n || y >= n ? -1 : Math.min(n - 1, y | 0) * n + Math.min(n - 1, x | 0); }
+    // cells strictly after the end up to c when c is in the end's row/column, if every step is legal
+    function lineTo(c) {
+      let e = end(), nx = nextNum();
+      const er = (e / n) | 0, ec = e % n, tr = (c / n) | 0, tc = c % n;
+      if (er !== tr && ec !== tc) return null;
+      const step = er === tr ? Math.sign(tc - ec) : n * Math.sign(tr - er);
+      const out = [];
+      for (let x = e + step; ; x += step) {
+        if (onPath[x] >= 0 || !open(e, x) || cp[e] === K) return null;
+        if (cp[x]) { if (cp[x] !== nx) return null; nx++; }
+        out.push(x);
+        e = x;
+        if (x === c) return out;
+      }
+    }
+    function legalStep(from, c, nx) {
+      return onPath[c] < 0 && open(from, c) && cp[from] !== K && (!cp[c] || cp[c] === nx);
+    }
+    // One pointer sample of a drag, at (x, y) in cell units. Returns true when the path changed.
+    function dragSample(x, y) {
+      const c = cellOfPt(x, y);
+      const e = end();
+      if (c < 0 || c === e) return false;
+      const L = path.length;
+      const fx = x - Math.floor(x), fy = y - Math.floor(y);
+      const inner = (m) => fx > m && fx < 1 - m && fy > m && fy < 1 - m;
+      // a step to a neighbour counts once the pointer is a little past the shared edge (no corner jitter)
+      if (adjacent(e, c)) {
+        const depth = Math.abs(c - e) === 1 ? Math.abs(x - Math.max(c % n, e % n)) : Math.abs(y - Math.max((c / n) | 0, (e / n) | 0));
+        if (depth < 0.1) return false;
+      }
+      if (L > 1 && c === path[L - 2]) return retract(); // dragging back
+      if (onPath[c] >= 0) return inner(0.22) ? truncate(onPath[c]) : false; // back onto an earlier part: cut there
+      if (adjacent(e, c)) {
+        if (tryExtend(c, drag.bad !== c)) { drag.bad = -1; return true; }
+        drag.bad = c;
+        return false;
+      }
+      if (!inner(0.12)) return false;
+      const er = (e / n) | 0, ec = e % n, cr = (c / n) | 0, cc = c % n;
+      if (Math.abs(er - cr) === 1 && Math.abs(ec - cc) === 1) {
+        // cut a corner: take the in-between cell that makes both steps legal (prefer the one passed nearest)
+        const nx = nextNum();
+        const opts = [er * n + cc, cr * n + ec].filter((m) => legalStep(e, m, nx) && legalStep(m, c, cp[m] ? nx + 1 : nx));
+        if (!opts.length) return false;
+        let m = opts[0];
+        if (opts.length > 1) {
+          const d = (k) => Math.hypot(drag.x - ((k % n) + 0.5), drag.y - (((k / n) | 0) + 0.5));
+          if (d(opts[1]) < d(m)) m = opts[1];
+        }
+        return tryExtend(m, false) && (tryExtend(c, false) || true);
+      }
+      const line = lineTo(c); // skipped straight over a few cells: fill them in
+      if (!line) return false;
+      for (const x2 of line) tryExtend(x2, false);
+      return true;
     }
     function onDown(e) {
       if (done || (e.pointerType === 'mouse' && e.button)) return;
-      const c = cellAt(e);
+      const [x, y] = ptOf(e);
+      const c = cellOfPt(x, y);
       if (c < 0) return;
       e.preventDefault();
       board.classList.remove('kb');
@@ -633,26 +785,34 @@
       else if (onPath[c] >= 0) { truncate(onPath[c]); ok = true; }
       else if (adjacent(end(), c)) ok = tryExtend(c);
       else {
-        shake(numEls[cp[end()]] || null);
-        say(path.length > 1 ? 'Ga verder vanaf het eind van je lijn.' : 'Begin bij 1.', '', 1400);
+        const line = lineTo(c);
+        if (line) { for (const x2 of line) tryExtend(x2, false); ok = true; }
+        else {
+          shake(numEls[cp[end()]] || null);
+          say(path.length > 1 ? 'Ga verder vanaf het eind van je lijn.' : 'Begin bij 1.', '', 1400);
+        }
       }
       if (!ok) return;
-      drag = { last: c, before, id: e.pointerId };
+      drag = { before, id: e.pointerId, x, y, bad: -1 };
       try { board.setPointerCapture(e.pointerId); } catch {}
-      render();
+      after(before.join() !== path.join());
     }
     function onMove(e) {
       if (!drag || e.pointerId !== drag.id || done) return;
-      const t = cellAt(e);
-      if (t < 0 || t === drag.last) return;
-      let changed = false, guard = 0;
-      // walk orthogonally from the last cell to the target so fast drags register every cell
-      while (drag.last !== t && guard++ < 2 * n) {
-        const lr = (drag.last / n) | 0, lc = drag.last % n, tr = (t / n) | 0, tc = t % n;
-        const dr = tr - lr, dc = tc - lc;
-        const nxt = Math.abs(dr) >= Math.abs(dc) ? (lr + Math.sign(dr)) * n + lc : lr * n + lc + Math.sign(dc);
-        if (stepTo(nxt)) changed = true;
-        drag.last = nxt;
+      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+      let changed = false;
+      for (const ev of evs.length ? evs : [e]) {
+        const [x, y] = ptOf(ev);
+        // walk the pointer's track in small steps so fast moves still pass through every cell
+        const steps = Math.max(1, Math.ceil(Math.hypot(x - drag.x, y - drag.y) / 0.2));
+        const x0 = drag.x, y0 = drag.y;
+        for (let s = 1; s <= steps; s++) {
+          const sx = x0 + ((x - x0) * s) / steps, sy = y0 + ((y - y0) * s) / steps;
+          if (dragSample(sx, sy)) changed = true;
+          drag.x = sx; drag.y = sy;
+          if (path.length === N) break;
+        }
+        if (path.length === N) break;
       }
       if (changed) { render(); save(); checkWin(); }
     }
@@ -749,7 +909,9 @@
         } else {
           if (path.length >= N) return false;
           const added = [];
-          for (let j = path.length; j < N; j++) {
+          // up to the next number; on big boards with few numbers at most a short stretch
+          const most = N >= 64 ? Math.round(N / 10) : N;
+          for (let j = path.length; j < N && added.length < most; j++) {
             path.push(sol[j]); onPath[sol[j]] = j; added.push(sol[j]);
             if (cp[sol[j]]) break;
           }
@@ -779,12 +941,14 @@
     tagline: 'Eén lijn door elk vakje, langs de cijfers.',
     color: '#13a88a',
     icon: ICON,
-    par: [45, 90, 160],
+    par: [45, 90, 180, 300],
+    expert: true,
     howTo: '<p>Trek <b>één doorlopende lijn</b> die bij <b>1</b> begint, de cijfers <b>op volgorde</b> aandoet (1, 2, 3 …) en eindigt bij het <b>hoogste cijfer</b>.</p>' +
       '<ul><li>Je lijn gaat door <b>elk vakje precies één keer</b>.</li>' +
       '<li>Alleen horizontaal en verticaal. Over een dik <b>muurtje</b> kun je niet heen.</li>' +
-      '<li><b>Muis of touch:</b> sleep vanaf het eind van je lijn (of vanaf 1). Sleep terug om in te korten, tik naast het eind om één stap te zetten, of tik op een vakje van je lijn om daar af te knippen.</li>' +
+      '<li><b>Muis of touch:</b> sleep vanaf het eind van je lijn (of vanaf 1). Snel slepen mag: overgeslagen vakjes op een rechte lijn worden ingevuld. Sleep terug om in te korten, tik op een vakje in het verlengde van het eind om de lijn erheen te trekken, of tik op een vakje van je lijn om daar af te knippen.</li>' +
       '<li><b>Toetsenbord:</b> pijltjes verlengen je lijn, de andere kant op maakt hem korter. Backspace haalt de laatste stap weg.</li>' +
+      '<li>Op zondag is Pad een <b>Expert</b>-puzzel: groter, weinig cijfers en veel muurtjes.</li>' +
       '<li>Lukt het niet? <b>Hint</b> zet je lijn een stukje verder of terug naar waar het goed was.</li></ul>',
     mount,
     generate,
