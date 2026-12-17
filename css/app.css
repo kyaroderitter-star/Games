@@ -195,3 +195,11 @@ table.t td.n{text-align:right;font-variant-numeric:tabular-nums}
 .join{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--sun);color:#15161b;border-radius:16px;padding:12px 16px;margin-bottom:18px;font-weight:600}
 .join span{flex:1;min-width:200px}
 .join .btn{background:#15161b;color:#fff;border-color:#15161b}
+
+/* ---------- bars ---------- */
+.bars{display:flex;flex-direction:column;gap:8px}
+.bar{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) auto;align-items:center;gap:10px;font-size:14px}
+.bar .bl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .bt{height:12px;border-radius:9px;background:var(--card2);overflow:hidden}
+.bar .bt i{display:block;height:100%;border-radius:9px;background:var(--band);min-width:2px}
+.bar .bv{font-variant-numeric:tabular-nums;font-weight:600;color:var(--muted);min-width:5.5em;text-align:right}

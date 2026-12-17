@@ -66,7 +66,27 @@
   /* ---------- Dates (local time) ---------- */
   const pad = (n) => String(n).padStart(2, '0');
   P.dateStr = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-  P.today = () => P.dateStr(new Date());
+  /* Everyone plays the same puzzle: the day follows Dutch time (Europe/Amsterdam),
+     whatever the clock or time zone of the computer. */
+  const TZ = 'Europe/Amsterdam';
+  let nlFmt = null;
+  try { nlFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); } catch {}
+  const nlParts = () => {
+    const o = {};
+    for (const x of nlFmt.formatToParts(new Date())) o[x.type] = x.value;
+    return o;
+  };
+  P.today = () => {
+    if (!nlFmt) return P.dateStr(new Date());
+    const o = nlParts();
+    return o.year + '-' + o.month + '-' + o.day;
+  };
+  /** Minutes until the next Dutch midnight (when new puzzles appear). */
+  P.minutesToNewDay = () => {
+    if (!nlFmt) { const n = new Date(); return 1440 - (n.getHours() * 60 + n.getMinutes()); }
+    const o = nlParts();
+    return 1440 - (+o.hour * 60 + +o.minute);
+  };
   P.parseDate = (s) => {
     const [y, m, d] = String(s).split('-').map(Number);
     return new Date(y, m - 1, d);

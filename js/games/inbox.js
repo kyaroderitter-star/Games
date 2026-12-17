@@ -14,7 +14,7 @@
   const CSS = `.ar-inbox{position:relative;width:100%;line-height:0;user-select:none;-webkit-user-select:none}
 .ar-inbox canvas{display:block;width:100%;touch-action:none;outline:none;cursor:none;-webkit-tap-highlight-color:transparent}
 .ar-inbox canvas.idle{cursor:pointer}
-.ar-inbox canvas:focus-visible{box-shadow:inset 0 0 0 3px var(--sun)}`;
+.ar-inbox canvas.idle:focus-visible{box-shadow:inset 0 0 0 3px var(--sun)}`;
   function injectCss() {
     if (document.querySelector('style[data-game="' + ID + '"]')) return;
     const s = document.createElement('style');
@@ -339,14 +339,21 @@
       result = null;
       mode = 'play';
       cv.classList.remove('idle');
+      grabFocus();
       bannerShow('Level 1', 'Werk je inbox weg!', 1.3);
     }
+    // Take focus away from hub buttons (e.g. "Uitleg" after its dialog closed) so Enter/Space keep driving the game.
+    function grabFocus() {
+      const a = document.activeElement;
+      if (a !== cv && cv.isConnected && !P.isModalOpen() && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) try { cv.focus({ preventScroll: true }); } catch {}
+    }
     function pause() { if (mode === 'play') { mode = 'pause'; keys.left = keys.right = false; cv.classList.add('idle'); } }
-    function resume() { if (mode === 'pause') { mode = 'play'; cv.classList.remove('idle'); last = performance.now(); } }
+    function resume() { if (mode === 'pause') { mode = 'play'; cv.classList.remove('idle'); last = performance.now(); grabFocus(); } }
     function gameOver() {
       mode = 'over';
       S.overT = 0;
       cv.classList.add('idle');
+      grabFocus();
       try { result = ctx.finish({ score: Math.floor(S.score) }) || null; } catch (e) { console.error(e); result = null; }
     }
     function bannerShow(t, sub, dur) { S.bannerText = t; S.bannerSub = sub || ''; S.banner = dur; S.bannerDur = dur; }

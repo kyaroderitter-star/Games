@@ -65,11 +65,15 @@ async function dieIntoWall(page) {
     await page.goto(URL + '#spel-kabel');
     await page.waitForSelector('#howOk');
     // keys while the how-to dialog is open must be ignored
-    await page.keyboard.press('Space');
+    // (keydown only for Space/Enter: their activation on the focused #howOk button closes the dialog)
     await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('Enter').catch(() => {});
-    // Enter on the autofocused #howOk closes the dialog (that is the shell's button); check state stayed ready
-    ok((await K(page)).state === 'ready', 'keys during how-to dialog do not start the game');
+    await page.keyboard.press('d');
+    await page.keyboard.down(' ');
+    ok((await K(page)).state === 'ready' && !!(await page.$('#howOk')), 'arrows/WASD/Space during how-to dialog do not start the game');
+    await page.keyboard.down('Enter'); // activates the shell's focused #howOk button (closes the dialog)
+    await page.keyboard.up('Enter');
+    await page.keyboard.up(' ');
+    ok((await K(page)).state === 'ready', 'closing the dialog with the keyboard does not start the game');
     if (await page.$('#howOk')) await page.click('#howOk');
     await installFinishSpy(page);
     await page.screenshot({ path: SHOT + 'desk-light-ready.png' });
@@ -77,13 +81,18 @@ async function dieIntoWall(page) {
     let k = await K(page);
     ok(k.dims.join() === '20,14', 'wide grid is 20x14 (' + k.dims + ')');
     // Space does not scroll the page
+    await page.setViewportSize({ width: 1200, height: 600 });
+    await sleep(200);
+    await page.focus('.kb-wrap canvas');
     await page.evaluate(() => window.scrollTo(0, 120));
     const y0 = await page.evaluate(() => window.scrollY);
     await page.keyboard.press('Space');
     await sleep(50);
     const y1 = await page.evaluate(() => window.scrollY);
     ok(y0 === y1, 'Space does not scroll the page (' + y0 + ' -> ' + y1 + ')');
+    ok(y0 === 120, 'page was scrolled for the test');
     ok((await K(page)).state === 'play', 'Space starts the game');
+    await page.setViewportSize({ width: 1200, height: 900 });
     await page.evaluate(() => window.scrollTo(0, 0));
     // speed: steps in ~1s
     let b0 = (await K(page)).body[0];
@@ -157,6 +166,7 @@ async function dieIntoWall(page) {
     await page.screenshot({ path: SHOT + 'desk-light-over.png' });
     // keys in over state: arrows do nothing, Enter restarts
     await page.keyboard.press('ArrowUp');
+    await sleep(500); // restart is debounced ~0.45 s after the game-over screen appears
     await page.keyboard.press('Enter');
     k = await K(page);
     ok(k.state === 'ready' && k.score === 0, 'Enter restarts to the ready screen');
@@ -166,6 +176,7 @@ async function dieIntoWall(page) {
     await sleep(1100);
     fin = await page.evaluate(() => window.__fin);
     ok(fin.length === 2, 'finish called once per game over (2 games -> ' + fin.length + ')');
+    await sleep(500);
     // a click on the canvas restarts too
     const box = await page.$eval('.kb-wrap canvas', (c) => { const r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
     await page.mouse.click(box.x, box.y);
@@ -273,7 +284,7 @@ async function dieIntoWall(page) {
     await page.tap('.kb-wrap canvas', { position: { x: cb.w / 2, y: cb.h / 2 } });
     ok((await K(page)).state === 'play', scheme + ': tap resumes');
     for (let i = 0; i < 80 && (await K(page)).state === 'play'; i++) { await page.tap('.kb-pad .kb-up'); await sleep(120); }
-    await sleep(1200);
+    await sleep(1600);
     ok((await K(page)).state === 'over', scheme + ': game over reached on phone');
     await page.screenshot({ path: SHOT + 'phone-' + scheme + '-over.png' });
     await page.tap('.kb-pad .kb-down');

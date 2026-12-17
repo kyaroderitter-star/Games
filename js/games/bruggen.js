@@ -349,7 +349,7 @@
     '<p><b>Muis en touch:</b> sleep van een eilandje naar zijn buur, of tik het ene en dan het andere eilandje. Elke keer gaat het van 1 naar 2 bruggen en daarna weer weg. Tik op een brug om hem te wisselen.</p>' +
     '<p><b>Toetsenbord:</b> pijltjes verplaatsen de focus, <b>Shift + pijltje</b> legt een brug in die richting, Enter of spatie selecteert.</p>';
 
-  const R = 0.39; // island radius in cell units
+  let R = 0.39; // island radius in cell units (a bit larger on dense boards, set per mount)
 
   function injectCSS() {
     if (document.querySelector('style[data-game="' + ID + '"]')) return;
@@ -357,8 +357,8 @@
     s.dataset.game = ID;
     s.textContent = `
 .pz-bruggen{--gc:var(--g,#0f8fbf);--bp:color-mix(in srgb,var(--gc) 42%,var(--card));--bs:color-mix(in srgb,var(--gc) 62%,var(--ink) 22%);--fl:color-mix(in srgb,var(--card2) 55%,var(--card));display:flex;flex-direction:column;align-items:center;gap:12px;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
-.pz-bruggen .bg-svg{display:block;width:min(100%,680px,calc(100vh - 230px));min-width:min(100%,300px);height:auto;touch-action:none;border-radius:16px;outline:none;overflow:visible}
-.pz-bruggen .bg-svg:focus-visible{box-shadow:0 0 0 3px var(--sun)}
+.pz-bruggen .bg-svg{display:block;width:min(100%,680px,calc(100vh - 290px));width:min(100%,680px,calc(100svh - 290px));min-width:min(100%,300px);height:auto;touch-action:none;border-radius:16px;outline:none;overflow:visible}
+.pz-bruggen.kbd .bg-svg:focus-visible{box-shadow:0 0 0 3px var(--sun)}
 .pz-bruggen .bg-floor{fill:var(--fl);stroke:var(--line);stroke-width:.03}
 .pz-bruggen .bg-dot{fill:var(--line)}
 .pz-bruggen .bg-hit{stroke:transparent;stroke-width:.5;fill:none;cursor:pointer;pointer-events:stroke}
@@ -375,6 +375,7 @@
 .pz-bruggen .bg-rim{fill:none;stroke:color-mix(in srgb,var(--gc) 25%,transparent);stroke-width:.02}
 .pz-bruggen .bg-n{fill:var(--ink);font:600 .5px Fredoka,Inter,system-ui,sans-serif;text-anchor:middle;dominant-baseline:central;pointer-events:none;transition:fill .18s}
 .pz-bruggen .bg-ring{fill:none;stroke:none;stroke-width:.06}
+.pz-bruggen.dense .bg-n{font-size:.56px}
 .pz-bruggen .bg-ihit{fill:transparent}
 .pz-bruggen .bg-i.ok .bg-desk{fill:var(--gc);stroke:color-mix(in srgb,var(--gc) 70%,#000)}
 .pz-bruggen .bg-i.ok .bg-n{fill:#fff}
@@ -394,11 +395,12 @@
 .pz-bruggen.solved .bg-pl{stroke:color-mix(in srgb,var(--gc) 75%,var(--card))}
 .pz-bruggen.solved .bg-sl{stroke:color-mix(in srgb,var(--gc) 60%,#000 25%)}
 .pz-bruggen.solved .bg-i,.pz-bruggen.solved .bg-hit{cursor:default}
+.pz-bruggen.solved .bg-ring{stroke:none!important}
 .pz-bruggen .bg-bar{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;min-height:32px;font-size:14px;color:var(--muted);text-align:center}
 .pz-bruggen .bg-stat{display:inline-flex;align-items:center;gap:8px;font-weight:600}
 .pz-bruggen .bg-meter{width:90px;height:8px;border-radius:9px;background:var(--card2);overflow:hidden}
 .pz-bruggen .bg-meter i{display:block;height:100%;width:0;background:var(--gc);border-radius:9px;transition:width .25s ease}
-.pz-bruggen .bg-note{background:color-mix(in srgb,var(--sun) 28%,transparent);color:var(--ink);border-radius:999px;padding:6px 14px;font-weight:600}
+.pz-bruggen .bg-note{background:color-mix(in srgb,var(--sun) 28%,transparent);color:var(--ink);border-radius:14px;padding:6px 14px;font-weight:600;max-width:520px;line-height:1.35}
 .pz-bruggen .bg-note[hidden]{display:none}
 .pz-bruggen.solved .bg-stat{color:var(--good)}
 @keyframes bg-pop{0%{transform:scale(1)}40%{transform:scale(1.28)}100%{transform:scale(1)}}
@@ -421,11 +423,12 @@
     const G = prep(pz.w, pz.h, pz.islands);
     const sol = pz.solution;
     const { N, E, ea, eb, vert, nb, num, w, h } = G;
+    R = w >= 11 ? 0.42 : 0.39;
     const isl = pz.islands;
     const cnt = new Int8Array(E);
     let hist = [];
     let locked = false, solvedOnce = false;
-    let sel = -1, foc = 0, last = 0;
+    let sel = -1, foc = 0, last = 0, deferT = 0;
 
     const fromStr = (s) => {
       if (typeof s !== 'string' || s.length !== E || /[^012]/.test(s)) return false;
@@ -437,7 +440,7 @@
 
     // ---------- DOM ----------
     const root = document.createElement('div');
-    root.className = 'pz-bruggen';
+    root.className = 'pz-bruggen' + (w >= 11 ? ' dense' : '');
     const svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('class', 'bg-svg');
     svg.setAttribute('viewBox', '-0.15 -0.15 ' + (w + 0.3) + ' ' + (h + 0.3));
@@ -714,8 +717,9 @@
       root.classList.add('solved');
       render();
     } else {
-      // a restored board that is already complete (e.g. closed during the animation)
-      if (render()) win();
+      // a restored board that is already complete (e.g. closed during the animation):
+      // finish after mount returns, the shell is not ready for ctx.finish() during mount
+      if (render()) { locked = true; deferT = setTimeout(() => { locked = false; if (root.isConnected) win(); }, 0); }
     }
 
     function hint() {
@@ -750,7 +754,7 @@
     }
 
     return {
-      destroy() { drag = null; },
+      destroy() { drag = null; clearTimeout(deferT); },
       reset() {
         if (locked) return;
         hist.push(str());

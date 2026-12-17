@@ -123,7 +123,7 @@ const spyFinish = (page) => page.evaluate(() => {
   }
 
   // ---- phone dark: lose the game, layout fit ----
-  for (const [scheme, attr] of [['dark', null], ['light', 'dark']]) {
+  for (const [scheme, attr] of [['light', null], ['dark', null], ['light', 'dark']]) {
     const { context, page, errs } = await newCtx(browser, { width: 390, height: 844 }, scheme, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     await page.goto(BASE + '#');
     if (attr) await page.evaluate((a) => document.documentElement.setAttribute('data-theme', a), attr);

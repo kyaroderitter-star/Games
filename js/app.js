@@ -179,6 +179,7 @@
       const res = await rpc('pz_me', { p_id: S.uid, p_token: S.token });
       if (res && res.error === 'sessie') return signedOut('Je sessie is verlopen. Log opnieuw in.');
       if (res && res.name) { S.name = String(res.name); LS.set('pz:session', { id: S.uid, name: S.name, token: S.token }); }
+      S.admin = !!(res && res.admin === true);
       const remote = res && isObj(res.data) ? res.data : null;
       const merged = merge(me, remote);
       if (canon(merged) !== canon(me)) { me = merged; saveLocal(); updateStreak(); }
@@ -192,7 +193,7 @@
     }
   }
   function signedOut(msg) {
-    S.uid = S.name = S.token = null; S.loaded = false;
+    S.uid = S.name = S.token = null; S.loaded = false; S.admin = false;
     LS.set('pz:session', null);
     setSync();
     if (msg) toast(msg);
@@ -224,7 +225,7 @@
         '<form id="lgForm" class="lg" novalidate><label for="lgName">Naam</label><input id="lgName" data-autofocus name="nickname" autocomplete="username" maxlength="24" required placeholder="Bijv. Sanne of Team Sales Sanne">' +
         '<label for="lgPin">Pincode (4 tot 6 cijfers)</label><input id="lgPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="' + (tab === 'nieuw' ? 'new-password' : 'current-password') + '" required>' +
         '<p class="err" id="lgErr" role="alert"></p><button class="btn primary" id="lgGo" type="submit">' + (tab === 'nieuw' ? 'Naam vastleggen' : 'Inloggen') + '</button></form>' +
-        '<p class="empty" style="font-size:14px">Je naam, scores en speeldagen zijn zichtbaar voor iedereen met de link van deze site.</p>';
+        '<p class="empty" style="font-size:14px">Je naam, scores en speeldagen zijn zichtbaar voor iedereen met de link van deze site. Hoe lang je speelt wordt bijgehouden; dat ziet alleen de beheerder.</p>';
       b.querySelectorAll('[data-lt]').forEach((x) => (x.onclick = () => { tab = x.dataset.lt; draw(b); }));
       const f = b.querySelector('#lgForm');
       b.querySelector('#lgName').focus();
@@ -270,6 +271,77 @@
     });
   }
   document.getElementById('who').addEventListener('click', showAccount);
+
+  /* =========================================================
+     Playtime: active time per game per day (tab visible and
+     some input in the last 90 s). Sent in small batches.
+     ========================================================= */
+  const PT = { game: null, tick: 0, last: 0, newSession: false, pend: {}, sending: false };
+  const IDLE_MS = 90000;
+  const ptMine = () => LS.get('pz:playtime', {});
+  function ptAdd(game, ms, s) {
+    const day = P.today();
+    const k = day + '|' + game;
+    const e = PT.pend[k] || (PT.pend[k] = { day, game, ms: 0, s: 0 });
+    e.ms += ms; e.s += s;
+    if (ms > 0) { const m = ptMine(); m[game] = (m[game] || 0) + ms; LS.set('pz:playtime', m); }
+  }
+  function ptAccrue() {
+    if (!PT.game) return;
+    const now = performance.now();
+    const dt = Math.min(now - PT.tick, 15000);
+    PT.tick = now;
+    if (!document.hidden && now - PT.last < IDLE_MS && dt > 0) ptAdd(PT.game, Math.round(dt), 0);
+  }
+  function ptStart(game) {
+    ptStop();
+    PT.game = game; PT.tick = PT.last = performance.now();
+    ptAdd(game, 0, 1);
+  }
+  function ptStop() { ptAccrue(); PT.game = null; }
+  function ptBatch() {
+    const list = Object.values(PT.pend).filter((e) => e.ms >= 1000 || e.s > 0);
+    PT.pend = {};
+    return list.map((e) => ({ day: e.day, game: e.game, ms: e.ms, s: e.s }));
+  }
+  async function ptFlush() {
+    ptAccrue();
+    if (!API || PT.sending) return;
+    const batch = ptBatch();
+    if (!batch.length) return;
+    PT.sending = true;
+    try { await rpc('pz_log', { p_id: S.uid || null, p_token: S.token || null, p_entries: batch }); }
+    catch { for (const e of batch) { const k = e.day + '|' + e.game; const x = PT.pend[k] || (PT.pend[k] = { day: e.day, game: e.game, ms: 0, s: 0 }); x.ms += e.ms; x.s += e.s; } }
+    PT.sending = false;
+  }
+  for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel']) addEventListener(ev, () => { PT.last = performance.now(); }, { capture: true, passive: true });
+  let ptMove = 0;
+  addEventListener('pointermove', () => { const n = performance.now(); if (n - ptMove > 1000) { ptMove = n; PT.last = n; } }, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { ptAccrue(); ptFlush(); } else PT.tick = performance.now(); });
+  setInterval(ptAccrue, 5000);
+  setInterval(() => { if (!document.hidden) ptFlush(); }, 30000);
+  addEventListener('pagehide', () => {
+    ptAccrue();
+    if (!API) return;
+    const batch = ptBatch();
+    if (!batch.length) return;
+    try { fetch(API + '/rest/v1/rpc/pz_log', { method: 'POST', headers: hdrs(), keepalive: true, body: JSON.stringify({ p_id: S.uid || null, p_token: S.token || null, p_entries: batch }) }); } catch {}
+  });
+  const statsCache = {};
+  async function getStats(days) {
+    const c = statsCache[days];
+    if (c && Date.now() - c.at < 60000) return c.data;
+    await ptFlush();
+    const data = await rpc('pz_stats', { p_days: days, p_id: S.uid || null, p_token: S.token || null });
+    statsCache[days] = { at: Date.now(), data };
+    return data;
+  }
+  const fmtDur = (ms) => {
+    const m = Math.round(ms / 60000);
+    if (m < 1) return '< 1 min';
+    if (m < 60) return m + ' min';
+    return Math.floor(m / 60) + ' u ' + String(m % 60).padStart(2, '0') + ' min';
+  };
 
   /* =========================================================
      Scoring & leaderboards
@@ -442,6 +514,7 @@
   let cur = null; // mounted game frame
   function teardown() {
     refresh = null;
+    ptStop();
     if (cur) { try { cur.destroy(); } catch (e) { console.error(e); } cur = null; }
     closeModal();
   }
@@ -489,8 +562,7 @@
       document.getElementById('bToday').innerHTML = boardHTML(boardPoints([today]), (r) => r.p + ' pt', { sub: (r) => r.n + ' van ' + ds.length + ' puzzels', empty: 'Nog niemand heeft vandaag gespeeld.' });
       document.getElementById('bWeek').innerHTML = boardHTML(boardPoints(P.weekDays(today)), (r) => r.p + ' pt', { sub: (r) => r.n + ' puzzels', empty: 'Deze week nog geen scores.' });
       document.getElementById('bStreak').innerHTML = boardHTML(boardStreak(), (r) => r.v + (r.v === 1 ? ' dag' : ' dagen'), { sub: (r) => 'record ' + r.b, empty: 'Speel een puzzel om een reeks te starten.' });
-      const now = new Date(), mid = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-      const mins = Math.max(1, Math.round((mid - now) / 60000));
+      const mins = Math.max(1, P.minutesToNewDay());
       document.getElementById('next').textContent = 'Nieuwe puzzels over ' + (mins >= 60 ? Math.floor(mins / 60) + 'u ' : '') + (mins % 60) + 'm';
     };
     paint();
@@ -499,12 +571,39 @@
     if (jb) jb.onclick = () => showLogin();
   }
 
-  let rankTab = LS.get('pz:rankTab', 'dag'), rankGame = null, rankScope = 'all';
+  let rankTab = LS.get('pz:rankTab', 'dag'), rankGame = null, rankScope = 'all', statDays = 7;
+  const gName = (id) => (P.byId[id] ? P.byId[id].name : id);
+  const bars = (rows, label, val, sub) => {
+    const max = Math.max(1, ...rows.map(val));
+    return '<div class="bars">' + rows.map((r) => '<div class="bar"><span class="bl">' + esc(label(r)) + '</span><span class="bt"><i style="width:' + (100 * val(r) / max).toFixed(1) + '%"></i></span><span class="bv">' + esc(sub(r)) + '</span></div>').join('') + '</div>';
+  };
+  async function paintStats(rb) {
+    if (!API) { rb.innerHTML = '<p class="empty">Speeltijd wordt bijgehouden zodra de site aan de database gekoppeld is.</p>'; return; }
+    if (!rb.dataset.loaded) rb.innerHTML = '<p class="empty">Speeltijd laden…</p>';
+    const days = statDays;
+    let st;
+    try { st = await getStats(days); } catch { rb.innerHTML = '<p class="empty">Speeltijd is nu niet bereikbaar.</p>'; return; }
+    if (!st || st.error) { rb.innerHTML = '<p class="empty">Alleen de beheerder kan de speeltijd zien.</p>'; return; }
+    if (rankTab !== 'tijd' || days !== statDays || !document.body.contains(rb)) return;
+    rb.dataset.loaded = '1';
+    const games = (st.per_game || []).filter((g) => P.byId[g.game]);
+    const perDay = st.per_day || [];
+    const dayRows = [];
+    for (let i = days - 1; i >= 0; i--) { const d = P.addDays(P.today(), -i); const x = perDay.find((r) => String(r.day).slice(0, 10) === d); dayRows.push({ d, ms: x ? +x.ms : 0, players: x ? +x.players : 0 }); }
+    rb.innerHTML = '<h3>Speeltijd van het hele kantoor</h3>' +
+      '<div class="tiles" style="margin-bottom:18px"><div class="tile"><b>' + esc(fmtDur(+st.total_ms || 0)) + '</b><span>samen gespeeld</span></div><div class="tile"><b>' + (+st.players || 0) + '</b><span>collega\u2019s actief</span></div><div class="tile"><b>' + (+st.sessions || 0) + '</b><span>keer een spel geopend</span></div></div>' +
+      '<div class="cols"><div><h3>Per spel</h3>' + (games.length ? bars(games, (r) => gName(r.game), (r) => +r.ms, (r) => fmtDur(+r.ms)) : '<p class="empty">Nog geen speeltijd.</p>') + '</div>' +
+      '<div><h3>Per dag</h3>' + bars(days > 14 ? dayRows.slice(-14) : dayRows, (r) => shortDate(r.d), (r) => r.ms, (r) => (r.ms ? fmtDur(r.ms) : '–')) + '</div></div>' +
+      '<h3 style="margin-top:22px">Per persoon</h3>' + ((st.per_player || []).length ? '<div class="scroll"><table class="t"><thead><tr><th>Speler</th><th class="n">Speeltijd</th><th class="n">Dagen</th><th class="n">Spellen</th><th class="n">Keer geopend</th></tr></thead><tbody>' + st.per_player.map((r) => '<tr><td>' + esc(r.name) + '</td><td class="n">' + esc(fmtDur(+r.ms)) + '</td><td class="n">' + (+r.days || 0) + '</td><td class="n">' + (+r.games || 0) + '</td><td class="n">' + (+r.sessions || 0) + '</td></tr>').join('') + '</tbody></table></div>' : '<p class="empty">Nog niemand gemeten.</p>') +
+      '<p class="empty" style="font-size:14px">Alleen jij ziet dit. Alleen actieve tijd telt: het tabblad is open en er is in de laatste anderhalve minuut iets gedaan.</p>';
+  }
   function viewRanking() {
     setNav('ranglijst');
     const today = P.today();
     view.innerHTML = '<div class="wrap sec"><div class="sec-h"><div><h1>Ranglijst</h1><p>Wie heeft de snelste pauze van het kantoor?</p></div></div><div class="tabs" id="rt"></div><div id="rsub" class="tabs"></div><div class="panel" id="rb"></div></div>';
     const tabs = [['dag', 'Vandaag'], ['week', 'Deze week'], ['puzzel', 'Per puzzel'], ['arcade', 'Arcade'], ['reeks', 'Reeksen'], ['totaal', 'Aller tijden']];
+      if (S.admin) tabs.push(['tijd', 'Speeltijd']);
+      else if (rankTab === 'tijd') rankTab = 'dag';
     const paint = () => {
       document.getElementById('rt').innerHTML = tabs.map(([k, l]) => '<button class="tab" data-t="' + k + '" aria-pressed="' + (rankTab === k) + '">' + l + '</button>').join('');
       const sub = document.getElementById('rsub');
@@ -523,7 +622,10 @@
           '<span style="flex-basis:100%"></span><button class="tab" data-s="all" aria-pressed="' + (rankScope === 'all') + '">Aller tijden</button><button class="tab" data-s="week" aria-pressed="' + (rankScope === 'week') + '">Deze week</button>';
         rb.innerHTML = rankGame ? '<h3>' + esc(P.byId[rankGame].name) + ', hoogste scores</h3>' + boardHTML(boardArcade(rankGame, rankScope), (r) => P.fmtNum(r.v), { limit: 50 }) : '';
       } else if (rankTab === 'reeks') rb.innerHTML = '<h3>Dagen op rij gespeeld</h3>' + boardHTML(boardStreak(), (r) => r.v + (r.v === 1 ? ' dag' : ' dagen'), { limit: 50, sub: (r) => 'record ' + r.b + ' dagen' });
-      else {
+      else if (rankTab === 'tijd') {
+        sub.innerHTML = [7, 30].map((d) => '<button class="tab" data-days="' + d + '" aria-pressed="' + (statDays === d) + '">Laatste ' + d + ' dagen</button>').join('');
+        paintStats(rb);
+      } else {
         const rows = everyone().map(([id, d]) => ({ id, v: d.totals.points | 0, n: d.totals.solved | 0 })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
         rb.innerHTML = '<h3>Totaal aantal punten</h3>' + boardHTML(rows, (r) => P.fmtNum(r.v) + ' pt', { limit: 50, sub: (r) => r.n + ' puzzels opgelost' });
       }
@@ -534,6 +636,7 @@
       if (b.dataset.t) { rankTab = b.dataset.t; LS.set('pz:rankTab', rankTab); rankGame = null; }
       if (b.dataset.g) rankGame = b.dataset.g;
       if (b.dataset.s) rankScope = b.dataset.s;
+      if (b.dataset.days) statDays = +b.dataset.days;
       paint();
     };
     paint();
@@ -675,6 +778,7 @@
       destroy() { clearTimeout(saveT); if (!prog.done) persist(); timer.dispose(); try { inst.destroy && inst.destroy(); } catch (e) { console.error(e); } },
     };
     refresh = paintSide;
+    ptStart(g.id);
     maybeHow(g);
   }
 
@@ -734,6 +838,7 @@
     cur = { key: 'arcade:' + g.id, destroy() { try { inst.destroy && inst.destroy(); } catch (e) { console.error(e); } } };
     paint();
     refresh = paint;
+    ptStart(g.id);
     maybeHow(g);
   }
 

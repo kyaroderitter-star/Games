@@ -112,7 +112,8 @@ declare r pz_players;
 begin
   if not pz_check(p_id, p_token) then return json_build_object('error', 'sessie'); end if;
   select * into r from pz_players where id = p_id;
-  return json_build_object('id', r.id, 'name', r.name, 'data', r.data);
+  return json_build_object('id', r.id, 'name', r.name, 'data', r.data,
+                           'admin', exists (select 1 from pz_admins a where a.name_key = r.name_key));
 end $$;
 
 create or replace function public.pz_save(p_id uuid, p_token text, p_data jsonb) returns json
@@ -132,12 +133,118 @@ language sql security definer set search_path = public, extensions as $$
   select json_build_object('ok', true);
 $$;
 
--- Rechten: alleen deze functies en de ranglijst-view zijn publiek.
-revoke execute on function public.pz_new_token(uuid), public.pz_check(uuid, text) from public;
+
+-- ===== Beheerders: alleen zij zien de speeltijd =====
+create table if not exists public.pz_admins (name_key text primary key);
+alter table public.pz_admins enable row level security;
+revoke all on public.pz_admins from public;
+insert into public.pz_admins(name_key) values ('kyaro de ritter') on conflict do nothing;
+
+create or replace function public.pz_is_admin(p_id uuid, p_token text) returns boolean
+language sql stable security definer set search_path = public, extensions as $$
+  select pz_check(p_id, p_token)
+     and exists (select 1 from pz_players p join pz_admins a on a.name_key = p.name_key where p.id = p_id)
+$$;
+
+-- ===== Speeltijd: per dag, per speler (of 'gast') en per spel =====
+create table if not exists public.pz_playtime (
+  day        date not null,
+  player_key text not null,             -- speler-id, of 'gast' voor niet-ingelogde bezoekers
+  game       text not null,
+  ms         bigint not null default 0,  -- actieve speeltijd in milliseconden
+  sessions   int not null default 0,     -- aantal keer dat het spel geopend is
+  updated_at timestamptz not null default now(),
+  primary key (day, player_key, game)
+);
+alter table public.pz_playtime enable row level security;
+revoke all on public.pz_playtime from public;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'revoke execute on function public.pz_new_token(uuid), public.pz_check(uuid, text) from anon, authenticated';
-    execute 'grant execute on function public.pz_register(text, text), public.pz_login(text, text), public.pz_me(uuid, text), public.pz_save(uuid, text, jsonb), public.pz_logout(text), public.pz_list() to anon, authenticated';
+    execute 'revoke all on public.pz_playtime from anon, authenticated';
+  end if;
+end $$;
+
+create or replace function public.pz_log(p_id uuid, p_token text, p_entries jsonb) returns json
+language plpgsql security definer set search_path = public, extensions as $$
+declare v_key text := 'gast'; e jsonb; v_day date; v_ms bigint; v_s int; n int := 0;
+begin
+  if p_id is not null and pz_check(p_id, p_token) then v_key := p_id::text; end if;
+  if p_entries is null or jsonb_typeof(p_entries) <> 'array' or jsonb_array_length(p_entries) > 40 then
+    return json_build_object('error', 'ongeldig');
+  end if;
+  for e in select value from jsonb_array_elements(p_entries) loop
+    begin
+      v_day := (e->>'day')::date;
+      v_ms  := least(greatest(coalesce((e->>'ms')::bigint, 0), 0), 900000);   -- max 15 min per melding
+      v_s   := least(greatest(coalesce((e->>'s')::int, 0), 0), 5);
+    exception when others then continue;
+    end;
+    if v_day is null or v_day < current_date - 2 or v_day > current_date + 1 then continue; end if;
+    if coalesce(e->>'game', '') !~ '^[a-z0-9]{1,20}$' then continue; end if;
+    if v_ms = 0 and v_s = 0 then continue; end if;
+    insert into pz_playtime(day, player_key, game, ms, sessions)
+    values (v_day, v_key, e->>'game', v_ms, v_s)
+    on conflict (day, player_key, game) do update
+      set ms = pz_playtime.ms + excluded.ms,
+          sessions = pz_playtime.sessions + excluded.sessions,
+          updated_at = now();
+    n := n + 1;
+  end loop;
+  return json_build_object('ok', true, 'n', n);
+end $$;
+
+-- Speeltijd-overzicht: alleen voor beheerders (zie pz_admins).
+create or replace function public.pz_stats(p_days int, p_id uuid, p_token text) returns json
+language plpgsql stable security definer set search_path = public, extensions as $$
+declare d int := least(greatest(coalesce(p_days, 7), 1), 90);
+        since date := current_date - (least(greatest(coalesce(p_days, 7), 1), 90) - 1);
+        mine text;
+begin
+  if not pz_is_admin(p_id, p_token) then return json_build_object('error', 'geen_toegang'); end if;
+  mine := p_id::text;
+  return json_build_object(
+    'days', d,
+    'per_player', (select coalesce(json_agg(x order by x.ms desc), '[]'::json) from (
+                   select coalesce(p.name, '(gasten)') as name, sum(t.ms) as ms, sum(t.sessions) as sessions,
+                          count(distinct t.day) as days, count(distinct t.game) as games
+                     from pz_playtime t left join pz_players p on p.id::text = t.player_key
+                    where t.day >= since group by coalesce(p.name, '(gasten)')) x),
+    'total_ms', (select coalesce(sum(ms), 0) from pz_playtime where day >= since),
+    'sessions', (select coalesce(sum(sessions), 0) from pz_playtime where day >= since),
+    'players',  (select count(distinct player_key) from pz_playtime where day >= since and player_key <> 'gast'),
+    'per_game', (select coalesce(json_agg(x order by x.ms desc), '[]'::json) from (
+                   select game, sum(ms) as ms, sum(sessions) as sessions,
+                          count(distinct player_key) filter (where player_key <> 'gast') as players
+                     from pz_playtime where day >= since group by game) x),
+    'per_day',  (select coalesce(json_agg(x order by x.day), '[]'::json) from (
+                   select day, sum(ms) as ms, count(distinct player_key) filter (where player_key <> 'gast') as players
+                     from pz_playtime where day >= since group by day) x),
+    'mine',     case when mine is null then null else (select coalesce(json_agg(x order by x.ms desc), '[]'::json) from (
+                   select game, sum(ms) as ms, sum(sessions) as sessions
+                     from pz_playtime where player_key = mine group by game) x) end
+  );
+end $$;
+
+-- Voor de beheerder (Supabase → Table editor / SQL): speeltijd per persoon. Niet publiek.
+create or replace view public.pz_speeltijd with (security_invoker = true) as
+  select t.day as dag, coalesce(p.name, '(gast)') as speler, t.game as spel,
+         round(t.ms / 60000.0, 1) as minuten, t.sessions as sessies, t.updated_at as bijgewerkt
+    from public.pz_playtime t
+    left join public.pz_players p on p.id::text = t.player_key;
+revoke all on public.pz_speeltijd from public;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on public.pz_speeltijd from anon, authenticated';
+  end if;
+end $$;
+
+-- Rechten: alleen deze functies en de ranglijst-view zijn publiek.
+revoke execute on function public.pz_new_token(uuid), public.pz_check(uuid, text), public.pz_is_admin(uuid, text) from public;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke execute on function public.pz_new_token(uuid), public.pz_check(uuid, text), public.pz_is_admin(uuid, text) from anon, authenticated';
+    execute 'revoke all on public.pz_admins from anon, authenticated';
+    execute 'grant execute on function public.pz_register(text, text), public.pz_login(text, text), public.pz_me(uuid, text), public.pz_save(uuid, text, jsonb), public.pz_logout(text), public.pz_list(), public.pz_log(uuid, text, jsonb), public.pz_stats(int, uuid, text) to anon, authenticated';
   end if;
 end $$;
 

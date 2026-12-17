@@ -123,12 +123,13 @@
 .pz-woord .wj-k.s1{background:var(--wj-in-bg);color:var(--wj-in);box-shadow:inset 0 0 0 2px var(--wj-in)}
 .pz-woord .wj-k.s1::after{content:"";position:absolute;bottom:5px;left:50%;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--wj-in)}
 .pz-woord .wj-k.s0{background:transparent;color:var(--wj-no-ink);box-shadow:inset 0 0 0 1px var(--line);opacity:.5}
-.pz-woord.ro .wj-kb{opacity:.55;pointer-events:none}
+.pz-woord.ro .wj-kb{display:none}
+.pz-woord.ro .wj-end{padding:6px 0 4px;animation:wj-in .3s ease-out}
 .pz-woord .wj-end{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
 .pz-woord .wj-end[hidden]{display:none}
-.pz-woord .wj-end small{color:var(--muted);font-weight:600;font-size:13px}
-.pz-woord .wj-ans{display:flex;gap:5px}
-.pz-woord .wj-ans b{display:grid;place-items:center;width:38px;height:42px;border-radius:9px;background:var(--wj-ok);color:var(--wj-ok-ink);font:600 22px/1 Fredoka,sans-serif;text-transform:uppercase}
+.pz-woord .wj-end small{color:var(--muted);font-weight:600;font-size:14px}
+.pz-woord .wj-ans{display:flex;gap:6px}
+.pz-woord .wj-ans b{display:grid;place-items:center;width:44px;height:48px;border-radius:10px;background:var(--wj-ok);color:var(--wj-ok-ink);font:600 26px/1 Fredoka,sans-serif;text-transform:uppercase}
 .pz-woord .wj-ans.lost b{background:var(--ink);color:var(--card)}
 .pz-woord .wj-legend{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;font-size:12px;color:var(--muted);font-weight:600}
 .pz-woord .wj-legend span{display:inline-flex;align-items:center;gap:6px}
@@ -308,7 +309,7 @@
       rowsEl.forEach((x) => x.classList.remove('cur'));
       paintEnd();
       if (won) {
-        say(['Geniaal!', 'Wauw, knap!', 'Sterk gedaan!', 'Mooi zo!', 'Goed gevonden!', 'Op het nippertje!'][guesses.length - 1] || 'Gevonden!', 'win', 0);
+        say(['Geniaal!', 'Wauw, knap!', 'Sterk gedaan!', 'Mooi zo!', 'Goed gevonden!', 'Op het nippertje!'][guesses.length - 1] || 'Gevonden!', 'win', 2600);
         if (animate && !reduced) {
           const r = guesses.length - 1;
           for (let c = 0; c < LEN; c++) {
@@ -318,7 +319,7 @@
           }
         }
       } else {
-        say(ctx.mode === 'daily' ? 'Helaas! Morgen een nieuwe kans.' : 'Helaas! Volgende keer beter.', 'soft', 0);
+        say(ctx.mode === 'daily' ? 'Helaas! Morgen een nieuwe kans.' : 'Helaas! Volgende keer beter.', 'soft', 2600);
       }
       srEl.textContent = won ? 'Opgelost! Het woord was ' + answer.toUpperCase() : 'Niet gelukt. Het woord was ' + answer.toUpperCase();
       if (!ctx.done) ctx.finish(won ? { share: shareText() } : { failed: true, share: shareText() });
@@ -445,8 +446,6 @@
         finished = true;
         root.classList.add('ro');
         rowsEl.forEach((x) => x.classList.remove('cur'));
-        const won = solved();
-        say(won ? 'Opgelost in ' + guesses.length + ' van de 6 pogingen' : 'Niet gelukt deze keer', won ? 'win' : 'soft', 0);
       } else finishNow(false);
     } else if (ctx.done) {
       // Finished elsewhere without a saved board: show the answer read-only.

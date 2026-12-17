@@ -511,7 +511,7 @@
         text(String(unread), bx, by + 0.5, 12, '#fff', 700, 'center', 'Inter, system-ui, sans-serif');
       }
       // coffee cups = lives (left)
-      for (let i = 0; i < 5; i++) drawCup(22 + i * (W > 600 ? 30 : 21), DESK + 24, i < lives, cupAnim[i]);
+      for (let i = 0; i < 5; i++) drawCup(22 + i * (W > 600 ? 30 : 24), DESK + 24, i < lives, cupAnim[i]);
       // plant (right)
       const px = W - 34, py = DESK + 22;
       g.fillStyle = c.dark ? '#3fae7a' : '#3aa56f';
@@ -646,12 +646,12 @@
         g.fillRect(bx - 6, by - 7, 4, 14); g.fillRect(bx + 2, by - 7, 4, 14);
       }
       if (slowT > 0 && state === 'play') {
-        const bw = Math.min(220, W * 0.4);
+        const bw = Math.min(220, W * 0.4), sy = W > 600 ? 16 : 80;
         g.fillStyle = 'rgba(255,201,40,.25)';
-        rr(W / 2 - bw / 2, 16, bw, 8, 4); g.fill();
+        rr(W / 2 - bw / 2, sy, bw, 8, 4); g.fill();
         g.fillStyle = '#ffc928';
-        rr(W / 2 - bw / 2, 16, (bw * clamp(slowT, 0, 5)) / 5, 8, 4); g.fill();
-        text('slow motion', W / 2, 36, 12, c.dark ? '#ffd65a' : '#a06a00', 700, 'center', 'Inter, system-ui, sans-serif');
+        rr(W / 2 - bw / 2, sy, (bw * clamp(slowT, 0, 5)) / 5, 8, 4); g.fill();
+        text('slow motion', W / 2, sy + 20, 12, c.dark ? '#ffd65a' : '#a06a00', 700, 'center', 'Inter, system-ui, sans-serif');
       }
     }
 
@@ -695,7 +695,7 @@
         button(touch ? 'Tik om verder te gaan' : 'Spatie: verder', W / 2, py + 140, c);
       } else if (state === 'over' && result) {
         const r = result;
-        const { py } = panel(c, narrow ? 352 : 310);
+        const { py } = panel(c, narrow ? 364 : 310);
         text('Inbox vol!', W / 2, py + 40, 34, c.ink, 700);
         text(P.fmtNum(r.score), W / 2, py + 92, 52, ACC, 700);
         if (r.record) {
@@ -705,13 +705,13 @@
         } else text('Record ' + P.fmtNum(r.best) + '  ·  Kantoor ' + P.fmtNum(r.office), W / 2, py + 135, 14, c.muted, 600, 'center', 'Inter, system-ui, sans-serif');
         // stats
         const st = [[r.wpm, 'wpm'], [r.acc + '%', 'raak'], [r.words, 'woorden'], [r.combo, 'langste combo']];
-        const cols = narrow ? 2 : 4, cw = narrow ? 150 : 96, rows = Math.ceil(st.length / cols);
+        const cols = narrow ? 2 : 4, cw = narrow ? 150 : 96, rows = Math.ceil(st.length / cols), rh = narrow ? 54 : 48;
         st.forEach((s, i) => {
-          const cx = W / 2 + ((i % cols) - (cols - 1) / 2) * cw, cy = py + 178 + Math.floor(i / cols) * 48;
+          const cx = W / 2 + ((i % cols) - (cols - 1) / 2) * cw, cy = py + 178 + Math.floor(i / cols) * rh;
           text(String(s[0]), cx, cy, 22, c.ink, 700);
           text(s[1], cx, cy + 20, 12, c.muted, 600, 'center', 'Inter, system-ui, sans-serif');
         });
-        const by = py + 178 + rows * 48 + 18;
+        const by = py + 178 + rows * rh + 18;
         if (now - overAt > 0.9) button('Opnieuw', W / 2, by, c);
         text(touch ? 'tik om opnieuw te spelen' : 'spatie of Enter', W / 2, by + 36, 12, c.muted, 600, 'center', 'Inter, system-ui, sans-serif');
       }
@@ -792,7 +792,7 @@
     }
 
     /* ---------- loop ---------- */
-    let raf = 0, last = performance.now(), acc = 0;
+    let raf = 0, last = performance.now(), acc = 0, dead = false;
     function frame(t) {
       raf = requestAnimationFrame(frame);
       const dt = Math.min(0.1, Math.max(0, (t - last) / 1000));
@@ -830,6 +830,10 @@
         // keep the page from scrolling; space never belongs to a word
         if (state !== 'play' || !fromMine || k === ' ') e.preventDefault();
         if (!e.repeat) primary();
+        return;
+      }
+      if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'PageUp' || k === 'PageDown') {
+        if (state === 'play' || state === 'pause') e.preventDefault();
         return;
       }
       if (k === 'Backspace') {
@@ -874,7 +878,7 @@
     }
     function onBlurInput() {
       // the phone keyboard was closed: give the player a break
-      if (touch && state === 'play') setTimeout(() => { if (document.activeElement !== input) pause(); }, 120);
+      if (touch && state === 'play') setTimeout(() => { if (!dead && document.activeElement !== input) pause(); }, 120);
     }
     const onVis = () => { if (document.hidden) pause(); };
     const onBlurWin = () => pause();
@@ -889,7 +893,7 @@
     input.addEventListener('input', onInput);
     input.addEventListener('compositionend', onCompEnd);
     input.addEventListener('blur', onBlurInput);
-    input.addEventListener('focus', () => { if (touch) setTimeout(() => { try { wrap.scrollIntoView({ block: 'end', behavior: 'smooth' }); } catch (_) {} }, 300); });
+    input.addEventListener('focus', () => { if (touch) setTimeout(() => { if (dead) return; try { wrap.scrollIntoView({ block: 'end', behavior: 'smooth' }); } catch (_) {} }, 300); });
 
     const ro = new ResizeObserver(() => resize());
     ro.observe(el);
@@ -905,6 +909,7 @@
 
     return {
       destroy() {
+        dead = true;
         cancelAnimationFrame(raf);
         ro.disconnect();
         window.removeEventListener('keydown', onKey);

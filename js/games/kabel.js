@@ -57,7 +57,7 @@
     canvas.tabIndex = 0;
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', 'Kabel: stuur met de pijltjestoetsen, WASD of door te vegen. Spatie pauzeert.');
-    canvas.style.cssText = 'display:block;width:100%;touch-action:none;outline:none;cursor:pointer;-webkit-tap-highlight-color:transparent';
+    canvas.style.cssText = 'display:block;margin:0 auto;touch-action:none;outline:none;cursor:pointer;-webkit-tap-highlight-color:transparent';
     wrap.appendChild(canvas);
 
     // on-screen d-pad (touch / narrow)
@@ -90,7 +90,7 @@
     /* ---------- state ---------- */
     let state = 'ready'; // ready | play | pause | dying | over
     let body = [], dir = 0, prevDir = 0, queue = [], grow = 0, prevTail = null, lastStepDir = 0;
-    let food = null, waffle = null, obstacles = [], eaten = 0;
+    let food = null, waffle = null, obstacles = [], eaten = 0, gulp = null;
     let score = 0, best = ctx.best || 0, officeBest = 0;
     let acc = 0, t = 0, raf = 0, last = 0, overAt = 0, deadAt = 0, overInfo = null, finished = false;
     let parts = [], floats = [], pulses = [], shake = 0, flash = 0, banner = null, blinkAt = 2, deathCell = null;
@@ -105,15 +105,17 @@
       const y = Math.floor(rows / 2), x = Math.floor(cols / 2) - 3;
       body = [[x, y], [x - 1, y], [x - 2, y], [x - 3, y], [x - 4, y]];
       dir = prevDir = lastStepDir = 0; queue = []; grow = 0; prevTail = [x - 5, y];
-      score = 0; eaten = 0; obstacles = []; waffle = null; food = null;
+      score = 0; eaten = 0; obstacles = []; waffle = null; food = null; gulp = null;
       parts = []; floats = []; pulses = []; shake = 0; flash = 0; banner = null; overInfo = null; finished = false; deathCell = null;
       acc = 0;
       food = spawnFood();
       layout();
     }
 
+    let layoutW = 0, prevLayoutW = 0, layoutAt = 0;
     function layout() {
       const w = Math.max(240, el.clientWidth || 640);
+      if (w !== layoutW) { prevLayoutW = layoutW; layoutW = w; layoutAt = performance.now(); }
       const narrow = w < 560;
       const padX = narrow ? 8 : 14;
       hud = narrow ? 46 : 54;
@@ -126,6 +128,7 @@
       dpr = Math.min(3, window.devicePixelRatio || 1);
       canvas.width = Math.round(cssW * dpr);
       canvas.height = Math.round(cssH * dpr);
+      canvas.style.width = cssW + 'px'; // exact CSS size = backing store / dpr, so pixels stay crisp
       canvas.style.height = cssH + 'px';
       const touch = narrow || (window.matchMedia && matchMedia('(pointer: coarse)').matches);
       wrap.classList.toggle('touch', !!touch);
@@ -133,6 +136,12 @@
       draw();
     }
     function resize() {
+      // A page scrollbar that appears/disappears because of our own height change makes the width
+      // flip between two values forever. Detect the flip back to the width we just left and stay at
+      // the smaller one (the canvas is centred, so the few spare pixels are invisible).
+      const w = Math.max(240, el.clientWidth || 640);
+      if (w === layoutW) return;
+      if (w > layoutW && w === prevLayoutW && performance.now() - layoutAt < 800) return;
       if (state === 'ready' || state === 'over') {
         const before = cols;
         chooseDims();
@@ -380,6 +389,7 @@
 
     /* ---------- simulation ---------- */
     function step() {
+      gulp = null;
       if (queue.length) dir = queue.shift();
       const [dx, dy] = DIRS[dir];
       const [hx, hy] = body[0];
@@ -401,6 +411,7 @@
     function eat(kind) {
       const before = levelAt(score);
       const x = cx(body[0][0]), y = cy(body[0][1]);
+      gulp = kind === 'bean' ? { kind, fd: food } : { kind, fd: waffle };
       if (kind === 'bean') {
         score += BEAN; grow += 1; eaten++;
         burst(x, y, ['#6b3d1e', '#a0622f', '#3e2210', '#d9a066'], 12);
@@ -659,6 +670,25 @@
       g.restore();
       drawRing(x, y, left);
     }
+    // the item just eaten shrinks into the plug while the head slides onto its cell
+    function drawGulp(f) {
+      const k = 1 - clamp(f * 1.25, 0, 1);
+      if (k <= 0) return;
+      const fd = gulp.fd, u = cell, x = cx(fd.x), y = cy(fd.y);
+      g.save();
+      g.translate(x, y); g.scale(k, k); g.translate(-x, -y);
+      if (gulp.kind === 'bean') {
+        g.translate(x, y); g.rotate(fd.rot || 0);
+        g.fillStyle = '#6b3d1e';
+        g.beginPath(); g.ellipse(0, 0, u * 0.31, u * 0.23, 0, 0, Math.PI * 2); g.fill();
+        g.strokeStyle = '#2a1608'; g.lineWidth = Math.max(1, u * 0.05);
+        g.beginPath(); g.moveTo(-u * 0.23, u * 0.035); g.bezierCurveTo(-u * 0.08, -u * 0.09, u * 0.08, u * 0.09, u * 0.23, -u * 0.035); g.stroke();
+      } else {
+        g.fillStyle = '#e09a2b';
+        g.beginPath(); g.arc(x, y, u * 0.38, 0, Math.PI * 2); g.fill();
+      }
+      g.restore();
+    }
     function drawRing(x, y, left) {
       const u = cell, fr = clamp(left / WAFFLE_LIFE, 0, 1);
       g.save();
@@ -908,6 +938,7 @@
       for (const o of obstacles) drawObstacle(o);
       if (food) drawBean(food);
       if (waffle) drawWaffle(waffle);
+      if (gulp && gulp.fd && state === 'play') drawGulp(f);
       if (body.length) drawCable(f);
       drawSpark();
       drawParts();
@@ -924,15 +955,26 @@
       drawOverlay();
     }
 
-    let themeT = 0;
+    let themeT = 0, modalWas = false;
     function frame(now) {
       raf = requestAnimationFrame(frame);
       const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
       last = now;
       themeT += dt;
-      if (themeT > 1) { themeT = 0; checkTheme(); if (state !== 'play') { try { officeBest = ctx.officeBest() || 0; } catch {} } }
+      if (themeT > 1) {
+        themeT = 0;
+        checkTheme();
+        if (Math.min(3, window.devicePixelRatio || 1) !== dpr) layout(); // moved to a screen with another pixel density
+        if (state !== 'play') { try { officeBest = ctx.officeBest() || 0; } catch {} }
+      }
       // pause when the hub opens a dialog mid-game
-      if (state === 'play' && P.isModalOpen && P.isModalOpen()) pause();
+      const modal = !!(P.isModalOpen && P.isModalOpen());
+      if (state === 'play' && modal) pause();
+      if (modalWas && !modal && canvas.isConnected) {
+        const a = document.activeElement;
+        if (!a || a === document.body || (a.tagName === 'BUTTON' && !a.closest('.kb-wrap'))) try { canvas.focus({ preventScroll: true }); } catch {}
+      }
+      modalWas = modal;
       update(state === 'pause' ? 0 : dt);
       draw();
     }
