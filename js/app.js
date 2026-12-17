@@ -131,7 +131,11 @@
     else t = 'Ingelogd als ' + S.name + '. Je scores staan op de ranglijst.';
     el.textContent = t;
     const who = document.getElementById('who');
-    if (who) { who.hidden = !API; who.textContent = S.token ? S.name : 'Inloggen'; who.classList.toggle('in', !!S.token); }
+    if (who) {
+      who.hidden = !API;
+      who.innerHTML = S.token ? (photoOf(myId()) ? '<img alt="" src="' + esc(photoOf(myId())) + '">' : '') + '<span>' + esc(S.name) + '</span>' : 'Inloggen';
+      who.classList.toggle('in', !!S.token);
+    }
   }
   function updateStreak() {
     const n = streakOf(me);
@@ -151,6 +155,86 @@
     return d.streak.last && d.streak.last >= P.addDays(P.today(), -1) ? d.streak.cur : 0;
   }
 
+  /* ---------- profile photos (small square data URLs, cached per version) ---------- */
+  S.av = new Map();
+  const photoCache = LS.get('pz:photos', {});
+  const isPhoto = (u) => typeof u === 'string' && /^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/]+=*$/.test(u);
+  const photoOf = (id) => { const c = photoCache[id]; return c && isPhoto(c.u) ? c.u : null; };
+  function setPhoto(id, url, v) {
+    if (!id) return;
+    if (url) photoCache[id] = { v, u: url }; else delete photoCache[id];
+    LS.set('pz:photos', photoCache);
+  }
+  let photosBusy = false;
+  async function loadPhotos() {
+    if (!API || photosBusy) return;
+    for (const id of Object.keys(photoCache)) if (id !== S.uid && S.av.has(id) && !S.av.get(id)) delete photoCache[id];
+    const need = [...S.av].filter(([id, v]) => v > 0 && (!photoCache[id] || photoCache[id].v !== v)).map(([id]) => id);
+    if (!need.length) return;
+    photosBusy = true;
+    try {
+      const rows = await rpc('pz_avatars', { p_ids: need.slice(0, 200) });
+      if (Array.isArray(rows)) for (const r of rows) if (r && isPhoto(r.avatar)) photoCache[r.id] = { v: r.av | 0, u: r.avatar };
+      LS.set('pz:photos', photoCache);
+      setSync();
+      refresh && refresh();
+    } catch {}
+    photosBusy = false;
+  }
+  // Square-crop and shrink a picked image to a small WebP/JPEG data URL.
+  function shrinkImage(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const side = Math.min(img.naturalWidth, img.naturalHeight);
+        if (!side) return reject(new Error('leeg'));
+        const c = document.createElement('canvas');
+        c.width = c.height = 160;
+        const x = c.getContext('2d');
+        x.imageSmoothingQuality = 'high';
+        x.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 160, 160);
+        for (const q of [0.85, 0.7, 0.55, 0.4]) {
+          let d = c.toDataURL('image/webp', q);
+          if (!d.startsWith('data:image/webp')) d = c.toDataURL('image/jpeg', q);
+          if (d.length <= 60000) return resolve(d);
+        }
+        reject(new Error('te groot'));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('geen afbeelding')); };
+      img.src = url;
+    });
+  }
+  async function uploadPhoto(file) {
+    if (!S.token) return showLogin();
+    if (!file || !/^image\//.test(file.type)) return toast('Kies een afbeelding (jpg, png of webp).');
+    if (file.size > 15e6) return toast('Die foto is te groot (max. 15 MB).');
+    let d;
+    try { d = await shrinkImage(file); } catch { return toast('Deze foto kon niet worden gelezen.'); }
+    try {
+      const res = await rpc('pz_set_avatar', { p_id: S.uid, p_token: S.token, p_avatar: d });
+      if (res && res.error === 'sessie') return signedOut('Je sessie is verlopen. Log opnieuw in.');
+      if (!res || res.error) return toast('Je foto kon niet worden opgeslagen.');
+      setPhoto(S.uid, d, res.av | 0);
+      S.av.set(S.uid, res.av | 0);
+      toast('Profielfoto opgeslagen!');
+    } catch { return toast('Geen verbinding. Probeer het zo opnieuw.'); }
+    setSync();
+    refresh && refresh();
+  }
+  async function removePhoto() {
+    if (!S.token) return;
+    try {
+      const res = await rpc('pz_set_avatar', { p_id: S.uid, p_token: S.token, p_avatar: null });
+      if (!res || res.error) return toast('Dat lukte niet.');
+      setPhoto(S.uid, null); S.av.set(S.uid, 0);
+      toast('Profielfoto verwijderd.');
+    } catch { return toast('Geen verbinding. Probeer het zo opnieuw.'); }
+    setSync();
+    refresh && refresh();
+  }
+
   let polling = false, lastPoll = 0;
   async function poll() {
     if (!API || polling) return;
@@ -163,9 +247,11 @@
       for (const row of rows) {
         if (!row || typeof row.id !== 'string') continue;
         S.names.set(row.id, String(row.name || ''));
+        S.av.set(row.id, row.av | 0);
         if (row.id !== S.uid) m.set(row.id, other(row.data));
       }
       S.players = m;
+      loadPhotos();
       if (S.status.startsWith('Geen verbinding')) { S.status = ''; setSync(); }
       refresh && refresh();
     } catch {
@@ -180,6 +266,7 @@
       if (res && res.error === 'sessie') return signedOut('Je sessie is verlopen. Log opnieuw in.');
       if (res && res.name) { S.name = String(res.name); LS.set('pz:session', { id: S.uid, name: S.name, token: S.token }); }
       S.admin = !!(res && res.admin === true);
+      if (res && 'avatar' in res) setPhoto(S.uid, res.avatar && isPhoto(res.avatar) ? res.avatar : null, res.av | 0);
       const remote = res && isObj(res.data) ? res.data : null;
       const merged = merge(me, remote);
       if (canon(merged) !== canon(me)) { me = merged; saveLocal(); updateStreak(); }
@@ -415,6 +502,8 @@
   };
   const AV = ['#2340ff', '#ff5b3a', '#13a88a', '#7b5cff', '#d99a00', '#e0457b', '#2a7df4', '#ff8a3d'];
   const avatarOf = (id) => {
+    const ph = photoOf(id === myId() ? S.uid : id);
+    if (ph) return ph;
     const n = id === myId() ? S.name : S.names.get(id);
     if (!n) return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#9aa0b0"/><circle cx="16" cy="13" r="6" fill="#fff"/><path d="M5 30c2-7 7-9 11-9s9 2 11 9" fill="#fff"/></svg>');
     let h = 0;
@@ -664,13 +753,21 @@
       }).join('');
       const arc = arcades().map((g) => { const a = me.arcade[g.id]; return '<tr><td>' + esc(g.name) + '</td><td class="n">' + (a ? a.plays : 0) + '</td><td class="n">' + (a ? P.fmtNum(a.best) : '–') + '</td><td class="n">' + (a && a.wk === P.week(today) ? P.fmtNum(a.wkBest) : '–') + '</td></tr>'; }).join('');
       document.getElementById('prof').innerHTML =
-        '<div class="me-head"><img alt="" src="' + esc(avatarOf(myId())) + '"><div><h1>' + esc(name) + '</h1><span style="color:var(--muted)">' + (S.token ? 'Je scores staan op de ranglijst.' : API ? 'Je speelt als gast. Kies een naam om op de ranglijst te komen.' : 'Je speelt lokaal; scores blijven in deze browser.') + '</span></div></div>' +
+        '<div class="me-head"><div class="me-av">' + (S.token ? '<label for="phFile" title="Profielfoto kiezen"><img alt="Profielfoto" src="' + esc(avatarOf(myId())) + '"><span class="ph-edit" aria-hidden="true">✎</span></label>' : '<img alt="" src="' + esc(avatarOf(myId())) + '">') + '</div><div><h1>' + esc(name) + '</h1><span style="color:var(--muted)">' + (S.token ? 'Je scores staan op de ranglijst.' : API ? 'Je speelt als gast. Kies een naam om op de ranglijst te komen.' : 'Je speelt lokaal; scores blijven in deze browser.') + '</span>' +
+        (S.token ? '<div class="row ph-row"><label class="btn" for="phFile">' + (photoOf(S.uid) ? 'Andere foto' : 'Profielfoto toevoegen') + '</label>' + (photoOf(S.uid) ? '<button class="btn" id="phDel">Foto verwijderen</button>' : '') + '<input type="file" id="phFile" accept="image/jpeg,image/png,image/webp,image/*" hidden></div>' : API ? '<div class="row ph-row"><button class="btn primary" id="phLogin">Kies een naam en foto</button></div>' : '') +
+        '</div></div>' +
         '<div class="tiles"><div class="tile"><b>' + streakOf(me) + '</b><span>dagen op rij</span></div><div class="tile"><b>' + me.streak.best + '</b><span>langste reeks</span></div><div class="tile"><b>' + me.totals.solved + '</b><span>dagpuzzels opgelost</span></div><div class="tile"><b>' + P.fmtNum(me.totals.points) + '</b><span>punten totaal</span></div><div class="tile"><b>' + me.totals.practice + '</b><span>oefen- en archiefpuzzels</span></div></div>' +
         '<div class="cols" style="margin-top:18px"><div class="panel"><h3>Laatste 12 weken</h3><div class="heat">' + cells.join('') + '</div></div>' +
         '<div class="panel"><h3>Dagpuzzels</h3><div class="scroll"><table class="t"><thead><tr><th>Puzzel</th><th class="n">Opgelost</th><th class="n">Snelst</th><th class="n">Gemiddeld</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
         '<div class="panel"><h3>Arcade</h3><div class="scroll"><table class="t"><thead><tr><th>Spel</th><th class="n">Potjes</th><th class="n">Record</th><th class="n">Deze week</th></tr></thead><tbody>' + arc + '</tbody></table></div></div></div>' +
         '<div class="sec"><div class="sec-h"><div><h2>Archief & oefenen</h2><p>Speel eerdere dagpuzzels of oneindig veel nieuwe oefenpuzzels. Die tellen niet mee voor de dagranglijst.</p></div></div><div class="grid">' +
         dailies().map((g) => '<div class="card" style="--g:' + esc(g.color) + '"><span class="ic">' + (g.icon || '') + '</span><h3>' + esc(g.name) + '</h3><div class="row"><a class="btn" href="#archief-' + esc(g.id) + '">Archief</a><a class="btn primary" href="#oefen-' + esc(g.id) + '">Oefenen</a></div></div>').join('') + '</div></div>';
+      const f = document.getElementById('phFile');
+      if (f) f.onchange = () => { const file = f.files && f.files[0]; f.value = ''; if (file) uploadPhoto(file); };
+      const del = document.getElementById('phDel');
+      if (del) del.onclick = removePhoto;
+      const lg = document.getElementById('phLogin');
+      if (lg) lg.onclick = () => showLogin();
     };
     paint();
     refresh = paint;

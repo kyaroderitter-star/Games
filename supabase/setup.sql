@@ -24,6 +24,10 @@ create table if not exists public.pz_tokens (
 );
 create index if not exists pz_tokens_player on public.pz_tokens(player_id);
 
+-- Profielfoto: klein vierkant plaatje (data-URL), met een versienummer zodat de site hem alleen opnieuw ophaalt als hij verandert.
+alter table public.pz_players add column if not exists avatar text;
+alter table public.pz_players add column if not exists avatar_v int not null default 0;
+
 -- Niemand leest of schrijft de tabellen direct: alleen via de view en functies hieronder.
 alter table public.pz_players enable row level security;
 alter table public.pz_tokens  enable row level security;
@@ -39,7 +43,7 @@ drop view if exists public.pz_board;
 create or replace function public.pz_list() returns json
 language sql stable security definer set search_path = public as $$
   select coalesce(json_agg(json_build_object(
-           'id', p.id, 'name', p.name,
+           'id', p.id, 'name', p.name, 'av', case when p.avatar is null then 0 else p.avatar_v end,
            'data', jsonb_build_object(
              'days', coalesce((select jsonb_object_agg(e.key, e.value)
                                  from jsonb_each(case when jsonb_typeof(p.data->'days') = 'object' then p.data->'days' else '{}'::jsonb end) e
@@ -112,7 +116,7 @@ declare r pz_players;
 begin
   if not pz_check(p_id, p_token) then return json_build_object('error', 'sessie'); end if;
   select * into r from pz_players where id = p_id;
-  return json_build_object('id', r.id, 'name', r.name, 'data', r.data,
+  return json_build_object('id', r.id, 'name', r.name, 'data', r.data, 'avatar', r.avatar, 'av', r.avatar_v,
                            'admin', exists (select 1 from pz_admins a where a.name_key = r.name_key));
 end $$;
 
@@ -126,6 +130,29 @@ begin
   update pz_players set data = p_data, updated_at = now() where id = p_id;
   return json_build_object('ok', true);
 end $$;
+
+create or replace function public.pz_set_avatar(p_id uuid, p_token text, p_avatar text) returns json
+language plpgsql security definer set search_path = public, extensions as $$
+declare v int;
+begin
+  if not pz_check(p_id, p_token) then return json_build_object('error', 'sessie'); end if;
+  if p_avatar is null or p_avatar = '' then
+    update pz_players set avatar = null, avatar_v = avatar_v + 1 where id = p_id returning avatar_v into v;
+    return json_build_object('ok', true, 'av', 0);
+  end if;
+  if length(p_avatar) > 70000 or p_avatar !~ '^data:image/(jpeg|webp|png);base64,[A-Za-z0-9+/]+=*$' then
+    return json_build_object('error', 'ongeldig');
+  end if;
+  update pz_players set avatar = p_avatar, avatar_v = avatar_v + 1 where id = p_id returning avatar_v into v;
+  return json_build_object('ok', true, 'av', v);
+end $$;
+
+create or replace function public.pz_avatars(p_ids uuid[]) returns json
+language sql stable security definer set search_path = public as $$
+  select coalesce(json_agg(json_build_object('id', id, 'av', avatar_v, 'avatar', avatar)), '[]'::json)
+    from (select id, avatar_v, avatar from pz_players
+           where id = any(coalesce(p_ids, '{}')) and avatar is not null limit 200) x
+$$;
 
 create or replace function public.pz_logout(p_token text) returns json
 language sql security definer set search_path = public, extensions as $$
@@ -244,7 +271,7 @@ do $$ begin
   if exists (select 1 from pg_roles where rolname = 'anon') then
     execute 'revoke execute on function public.pz_new_token(uuid), public.pz_check(uuid, text), public.pz_is_admin(uuid, text) from anon, authenticated';
     execute 'revoke all on public.pz_admins from anon, authenticated';
-    execute 'grant execute on function public.pz_register(text, text), public.pz_login(text, text), public.pz_me(uuid, text), public.pz_save(uuid, text, jsonb), public.pz_logout(text), public.pz_list(), public.pz_log(uuid, text, jsonb), public.pz_stats(int, uuid, text) to anon, authenticated';
+    execute 'grant execute on function public.pz_register(text, text), public.pz_login(text, text), public.pz_me(uuid, text), public.pz_save(uuid, text, jsonb), public.pz_logout(text), public.pz_list(), public.pz_log(uuid, text, jsonb), public.pz_stats(int, uuid, text), public.pz_set_avatar(uuid, text, text), public.pz_avatars(uuid[]) to anon, authenticated';
   end if;
 end $$;
 
