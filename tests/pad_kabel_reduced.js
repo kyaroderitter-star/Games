@@ -11,7 +11,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await p.goto('file:///home/user/pauze/index.html#spel-pad');
   await p.click('#howOk');
   await p.waitForSelector('.pd-board');
-  const sol = await p.evaluate(() => { const P = window.Pauze; return P.byId.pad.generate('pauze:pad:' + P.today(), P.difficulty(P.today())); });
+  const sol = await p.evaluate(() => { const P = window.Pauze; return P.byId.pad.generate('pauze:pad:' + P.today(), (() => { const t = P.today(), d = P.difficulty(t); return d === 3 && P.parseDate(t).getDay() === 0 ? 4 : d; })()); });
   await p.focus('.pd-board');
   const n = sol.n, key = (a, b) => (b === a - n ? 'ArrowUp' : b === a + n ? 'ArrowDown' : b === a + 1 ? 'ArrowRight' : 'ArrowLeft');
   for (let i = 1; i < sol.path.length; i++) await p.keyboard.press(key(sol.path[i - 1], sol.path[i]));

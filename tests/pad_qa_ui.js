@@ -17,7 +17,7 @@ async function open(browser, vp, scheme = 'light', opts = {}) {
   page.on('console', (m) => { if (m.type() === 'error' && !/ERR_FILE_NOT_FOUND|net::ERR_FAILED|Failed to load resource/.test(m.text())) errs.push(m.text()); });
   return { context, page, errs };
 }
-const today = (page) => page.evaluate(() => { const P = window.Pauze; return P.byId.pad.generate('pauze:pad:' + P.today(), P.difficulty(P.today())); });
+const today = (page) => page.evaluate(() => { const P = window.Pauze; return P.byId.pad.generate('pauze:pad:' + P.today(), (() => { const t = P.today(), d = P.difficulty(t); return d === 3 && P.parseDate(t).getDay() === 0 ? 4 : d; })()); });
 const practice = (page) => page.evaluate(() => { const pr = JSON.parse(localStorage.getItem('pz:practice:pad')); return window.Pauze.byId.pad.generate(pr.seed, pr.diff); });
 async function geom(page) { return page.$eval('.pd-board', (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }); }
 function centre(b, n, c) { const s = b.w / n; return { x: b.x + (c % n) * s + s / 2, y: b.y + Math.floor(c / n) * s + s / 2 }; }
@@ -96,7 +96,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ok((await count(page)) === 1, 'Opnieuw clears the board');
     // hint extends to next checkpoint
     await page.click('#bHint');
-    const firstCp = sol.findIndex((c, i) => i > 0 && pz.checkpoints[c]);
+    const firstCp = Math.min(sol.findIndex((c, i) => i > 0 && pz.checkpoints[c]), N >= 64 ? Math.round(N / 10) : N); // hints stop after a short stretch on big boards
     ok((await count(page)) === firstCp + 1, 'hint extends to checkpoint 2 (' + (firstCp + 1) + ' cells)');
     // wrong move then hint truncates back
     const e = sol[firstCp];

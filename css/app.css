@@ -203,3 +203,4 @@ table.t td.n{text-align:right;font-variant-numeric:tabular-nums}
 .bar .bt{height:12px;border-radius:9px;background:var(--card2);overflow:hidden}
 .bar .bt i{display:block;height:100%;border-radius:9px;background:var(--band);min-width:2px}
 .bar .bv{font-variant-numeric:tabular-nums;font-weight:600;color:var(--muted);min-width:5.5em;text-align:right}
+.btn[hidden]{display:none}

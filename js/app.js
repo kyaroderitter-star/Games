@@ -733,6 +733,7 @@
     const bHint = document.getElementById('bHint'), bUndo = document.getElementById('bUndo');
     bHint.hidden = typeof inst.hint !== 'function';
     bUndo.hidden = typeof inst.undo !== 'function';
+    document.getElementById('bReset').hidden = typeof inst.reset !== 'function';
     const lockBtns = () => { bHint.disabled = prog.done; bUndo.disabled = prog.done; document.getElementById('bReset').disabled = prog.done; };
     lockBtns();
     document.getElementById('bHow').onclick = () => showHow(g);

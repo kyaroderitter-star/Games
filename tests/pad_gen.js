@@ -27,10 +27,11 @@ function validPath(p) {
   return null;
 }
 
-for (let d = 1; d <= 3; d++) {
+for (let d = 1; d <= 4; d++) {
   const times = [], ks = [], ws = [], sizes = {};
   const shapes = new Set();
-  for (let s = 0; s < S; s++) {
+  const SD = d === 4 ? Math.min(S, 100) : S;
+  for (let s = 0; s < SD; s++) {
     const seed = 'pauze:pad:test' + s;
     const t0 = performance.now();
     const p = g.generate(seed, d);
@@ -48,7 +49,8 @@ for (let d = 1; d <= 3; d++) {
   }
   times.sort((a, b) => a - b);
   const avg = (a) => (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1);
-  console.log(`d${d}: sizes ${JSON.stringify(sizes)} time avg ${avg(times)}ms p95 ${times[Math.floor(times.length * 0.95)].toFixed(0)}ms max ${times[times.length - 1].toFixed(0)}ms | checkpoints avg ${avg(ks)} [${Math.min(...ks)}-${Math.max(...ks)}] walls avg ${avg(ws)} [${Math.min(...ws)}-${Math.max(...ws)}] | distinct paths ${shapes.size}/${S}`);
+  console.log(`d${d}: sizes ${JSON.stringify(sizes)} time avg ${avg(times)}ms p95 ${times[Math.floor(SD * 0.95)].toFixed(0)}ms max ${times[times.length - 1].toFixed(0)}ms | checkpoints avg ${avg(ks)} [${Math.min(...ks)}-${Math.max(...ks)}] walls avg ${avg(ws)} [${Math.min(...ws)}-${Math.max(...ws)}] | distinct paths ${shapes.size}/${SD}`);
+  if (d === 4 && times[times.length - 1] > 800) bad('expert generation too slow: ' + times[times.length - 1].toFixed(0) + 'ms');
 }
 console.log(fail ? fail + ' failures' : 'ALL OK');
 process.exitCode = fail ? 1 : 0;

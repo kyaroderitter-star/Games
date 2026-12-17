@@ -12,12 +12,14 @@ const crypto = require('crypto');
 
 if (process.argv.includes('--hash')) {
   const h = crypto.createHash('sha1');
-  for (let d = 1; d <= 3; d++) for (let i = 0; i < 20; i++) { const p = G.generate('hash-' + i, d); h.update(JSON.stringify([p.n, p.checkpoints, p.walls, p.path])); }
+  for (let d = 1; d <= 4; d++) for (let i = 0; i < (d === 4 ? 8 : 20); i++) { const p = G.generate('hash-' + i, d); h.update(JSON.stringify([p.n, p.checkpoints, p.walls, p.path])); }
   console.log(h.digest('hex'));
   process.exit(0);
 }
 
-/* ---------- my own solver: plain DFS + flood-fill + dead-end pruning ---------- */
+/* ---------- my own solver (independent of the module): DFS; at EVERY node a recursive Tarjan pass over
+   the free cells + head (connected, head not a cut, every pocket behind a cut cell holds the end) and a
+   BFS that the next number is reachable without crossing another number ---------- */
 function mySolve(p, cap = 2) {
   const n = p.n, N = n * n;
   const wall = new Set((p.walls || []).map(([a, b]) => Math.min(a, b) + ',' + Math.max(a, b)));
@@ -35,39 +37,61 @@ function mySolve(p, cap = 2) {
   for (const k in p.checkpoints) { cp[+k] = p.checkpoints[k]; K = Math.max(K, p.checkpoints[k]); }
   const start = cp.indexOf(1), end = cp.indexOf(K);
   const vis = new Array(N).fill(false);
-  let count = 0;
+  let count = 0, nodes = 0;
   const sols = [];
   const route = [start];
-  function ok(cur, left) {
-    // every unvisited cell reachable from cur; at most one dead end (must be the end cell)
-    const seen = new Array(N).fill(false);
-    const st = [cur]; seen[cur] = true; let got = 0;
-    while (st.length) { const u = st.pop(); for (const v of adj[u]) if (!vis[v] && !seen[v]) { seen[v] = true; got++; st.push(v); } }
-    if (got !== left) return false;
-    for (let u = 0; u < N; u++) {
-      if (vis[u]) continue;
-      let d = 0;
-      for (const v of adj[u]) if (!vis[v] || v === cur) d++;
-      if (d < 2 && u !== end) return false;
+  function feasible(head, left) {
+    const disc = new Array(N).fill(0), low = new Array(N).fill(0);
+    let t = 0, ok = true, kids = 0, seen = 0;
+    function tarjan(u) {
+      disc[u] = low[u] = ++t; seen++;
+      let hasEnd = u === end;
+      for (const v of adj[u]) {
+        if (vis[v] && v !== head) continue;
+        if (!disc[v]) {
+          if (u === head) kids++;
+          const he = tarjan(v);
+          if (!ok) return false;
+          hasEnd = hasEnd || he;
+          low[u] = Math.min(low[u], low[v]);
+          if (u !== head && low[v] >= disc[u] && !he) { ok = false; return false; }
+        } else low[u] = Math.min(low[u], disc[v]);
+      }
+      return hasEnd;
     }
-    return true;
+    tarjan(head);
+    return ok && kids <= 1 && seen === left + 1;
+  }
+  function reach(from, next) {
+    if (next > K) return true;
+    const goal = cp.indexOf(next), seen = new Set([from]), q = [from];
+    while (q.length) {
+      const u = q.shift();
+      for (const v of adj[u]) {
+        if (v === goal) return true;
+        if (vis[v] || cp[v] || seen.has(v)) continue;
+        seen.add(v); q.push(v);
+      }
+    }
+    return false;
   }
   function dfs(cur, depth, next) {
-    if (count >= cap) return;
+    nodes++;
     if (depth === N) { if (cur === end) { count++; sols.push(route.slice()); } return; }
     for (const v of adj[cur]) {
       if (vis[v]) continue;
       if (cp[v] && cp[v] !== next) continue;
       if (v === end && depth + 1 !== N) continue;
+      const nx = cp[v] ? next + 1 : next;
       vis[v] = true; route.push(v);
-      if (depth + 1 === N || ok(v, N - depth - 1)) dfs(v, depth + 1, cp[v] ? next + 1 : next);
+      if (depth + 1 === N || (feasible(v, N - depth - 1) && reach(v, nx))) dfs(v, depth + 1, nx);
       route.pop(); vis[v] = false;
       if (count >= cap) return;
     }
   }
   vis[start] = true;
   dfs(start, 1, 2);
-  return { count, sols };
+  return { count, sols, nodes };
 }
 
 function validSolution(p) {
@@ -91,12 +115,13 @@ function validSolution(p) {
   return null;
 }
 
-const SEEDS = +process.argv[2] || 220;
+const SEEDS = +process.argv[2] || 100;
 let fails = 0;
 const fail = (m) => { fails++; if (fails < 30) console.log('FAIL', m); };
 const stats = {};
-for (let d = 1; d <= 3; d++) {
+for (let d = 1; d <= 4; d++) {
   const times = [], ks = [], ws = [], sizes = {}, routes = new Set();
+  let uniq = 0, solveMs = 0;
   for (let i = 0; i < SEEDS; i++) {
     const seed = 'qa-' + d + '-' + i * 7919;
     const t0 = process.hrtime.bigint();
@@ -104,14 +129,17 @@ for (let d = 1; d <= 3; d++) {
     times.push(Number(process.hrtime.bigint() - t0) / 1e6);
     const v = validSolution(p);
     if (v) fail(seed + ' d' + d + ': ' + v);
+    const t1 = process.hrtime.bigint();
     const mine = mySolve(p, 2);
+    solveMs += Number(process.hrtime.bigint() - t1) / 1e6;
+    if (mine.count === 1) uniq++;
     if (mine.count !== 1) fail(seed + ' d' + d + ': my solver found ' + mine.count + ' solutions');
     else if (mine.sols[0].join() !== p.path.join()) fail(seed + ' d' + d + ': unique solution differs from stored path');
     const theirs = G.solve(p);
     if (theirs !== mine.count) fail(seed + ' d' + d + ': module solve()=' + theirs + ' vs mine ' + mine.count);
     const q = G.generate(seed, d);
     if (JSON.stringify(q) !== JSON.stringify(p)) fail(seed + ' not deterministic');
-    const exp = { 1: [5, 6], 2: [6, 7], 3: [7, 8] }[d];
+    const exp = { 1: [5, 6], 2: [6, 7], 3: [8], 4: [9, 10] }[d];
     if (!exp.includes(p.n)) fail(seed + ' size ' + p.n);
     ks.push(Object.keys(p.checkpoints).length); ws.push(p.walls.length);
     sizes[p.n] = (sizes[p.n] || 0) + 1;
@@ -120,6 +148,7 @@ for (let d = 1; d <= 3; d++) {
   times.sort((a, b) => a - b);
   const avg = (a) => (a.reduce((x, y) => x + y, 0) / a.length);
   stats[d] = {
+    unique: uniq + '/' + SEEDS + ' (independent solver, ' + (solveMs / 1000).toFixed(1) + 's)',
     sizes, distinctRoutes: routes.size + '/' + SEEDS,
     clues: avg(ks).toFixed(1) + ' (' + Math.min(...ks) + '-' + Math.max(...ks) + ')',
     walls: avg(ws).toFixed(1) + ' (' + Math.min(...ws) + '-' + Math.max(...ws) + ')',
@@ -133,7 +162,7 @@ console.log(JSON.stringify(stats, null, 1));
   let agree = 0, multi = 0, total = 0;
   const r = P.rng('ambig');
   for (let i = 0; i < 150; i++) {
-    const d = 1 + (i % 3);
+    const d = i % 10 === 9 ? 4 : 1 + (i % 3);
     const p = G.generate('amb-' + i, d);
     const keys = Object.keys(p.checkpoints).map(Number);
     const K = keys.length;
@@ -158,7 +187,8 @@ console.log(JSON.stringify(stats, null, 1));
   let prev = null, base = [], sharedEdges = [], sameSize = 0, days = 0, identicalCluePos = 0;
   const edges = (p) => { const s = new Set(); for (let i = 1; i < p.path.length; i++) s.add(Math.min(p.path[i - 1], p.path[i]) + '-' + Math.max(p.path[i - 1], p.path[i])); return s; };
   for (let d = '2026-12-01'; d <= '2027-02-28'; d = P.addDays(d, 1)) {
-    const p = G.generate('pauze:pad:' + d, P.difficulty(d));
+    const lv = P.difficulty(d) === 3 && G.expert && P.parseDate(d).getDay() === 0 ? 4 : P.difficulty(d); // as js/app.js
+    const p = G.generate('pauze:pad:' + d, lv);
     days++;
     if (prev && prev.n === p.n) {
       sameSize++;

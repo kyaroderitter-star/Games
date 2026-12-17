@@ -19,7 +19,7 @@ const puzzle = (page, practice) => page.evaluate((practice) => {
   const P = window.Pauze, g = P.byId.pad;
   let seed, d;
   if (practice) { const pr = JSON.parse(localStorage.getItem('pz:practice:pad')); seed = pr.seed; d = pr.diff; }
-  else { seed = 'pauze:pad:' + P.today(); d = P.difficulty(P.today()); }
+  else { seed = 'pauze:pad:' + P.today(); d = (() => { const t = P.today(), d = P.difficulty(t); return d === 3 && P.parseDate(t).getDay() === 0 ? 4 : d; })(); }
   return g.generate(seed, d);
 }, practice);
 async function centre(page, n, c) {
@@ -98,7 +98,7 @@ const saved = (page) => page.evaluate(() => { const k = Object.keys(localStorage
     await context.close();
   }
   // ---------- practice: keyboard, hint, out-of-order, dark theme ----------
-  for (const d of [1, 2, 3]) {
+  for (const d of [1, 2, 3, 4]) {
     const { context, page, errs } = await newCtx(browser, { width: 1200, height: 900 }, 'dark');
     await page.goto(URL + '#oefen-pad');
     await page.click('#howOk');
@@ -113,7 +113,8 @@ const saved = (page) => page.evaluate(() => { const k = Object.keys(localStorage
     await page.click('#bHint');
     const L1 = await pathLen(page);
     const cps = p.path.map((c, i) => (p.checkpoints[c] ? i : -1)).filter((i) => i > 0);
-    assert(L1 === cps[0] + 1, 'hint extends up to checkpoint 2 (len ' + L1 + ')');
+    const most = p.n * p.n >= 64 ? Math.round(p.n * p.n / 10) : Infinity;
+    assert(L1 === Math.min(cps[0] + 1, 1 + most), 'hint extends up to checkpoint 2 or a short stretch (len ' + L1 + ')');
     // wrong move: go off-solution then hint truncates back
     await page.focus('.pd-board');
     const n = p.n, keyFor = (a, b) => (b === a - n ? 'ArrowUp' : b === a + n ? 'ArrowDown' : b === a + 1 ? 'ArrowRight' : 'ArrowLeft');
