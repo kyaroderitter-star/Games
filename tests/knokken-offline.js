@@ -7,6 +7,8 @@ await p.addInitScript(()=>{localStorage.setItem('pz:seen:knokken','1');});
 await p.goto('file:///home/user/pauze/index.html#spel-knokken');await p.waitForTimeout(1200);
 await p.evaluate(()=>{const m=document.getElementById('modal');if(m&&!m.hidden)document.getElementById('mClose').click()});
 await p.screenshot({path:SP+'kk-menu.png'});
+// P3: the match options sit in the collapsed 'Potje aanpassen' panel
+await p.evaluate(()=>{const d=document.querySelector('.kk-more');if(d)d.open=true});
 await p.selectOption('#kkBots','3');await p.selectOption('#kkLv','3');
 await p.click('#kkOff');await p.waitForTimeout(3600);
 // play a bit with keys
