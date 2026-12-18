@@ -36,6 +36,21 @@ await c.keyboard.press('KeyJ');await c.waitForTimeout(500);
 console.log('C verstuurd:',await c.evaluate('window.__log'), 'active:',await c.evaluate('document.activeElement.tagName'));
 const after=await a.evaluate(`${K}.G.fighters.find(f=>f.local&&!f.bot).dmg`);
 console.log('A schade door klap van C:',before,'->',after);
+// weapon pickup over the network: the host owns the drops
+await a.evaluate(`(()=>{const k=${K};for(const f of k.G.fighters)if(f.bot){f.bot_t=1e9;f.bot_inp={};f.x=-600;}})()`);
+const gy=await a.evaluate(`(()=>{const k=${K};const g=k.G.plats.find(q=>!q.soft);k.G.items.push({id:'net1',t:'wapen',x:200,y:g.y,vy:0,ground:true,life:9999});return g.y})()`);
+await c.waitForTimeout(500);
+await c.evaluate(`(()=>{const k=${K};const me=k.G.fighters.find(f=>f.local);me.x=200;me.y=${gy};me.vx=0;me.vy=0;me.atk=null;me.stun=0;})()`);
+await c.waitForTimeout(120);
+await c.keyboard.press('KeyH');await c.waitForTimeout(1200);
+console.log('C wapen na H:',await c.evaluate(`${K}.G.fighters.find(f=>f.local).wpn`),'| A ziet bij C:',await a.evaluate(`${K}.G.fighters.find(f=>!f.local&&!f.bot).wpn`),'| drops bij host:',await a.evaluate(`${K}.G.items.map(i=>i.id).join(',')||'geen'`));
+// a bomb thrown by C explodes on A
+await a.evaluate(`(()=>{const k=${K};const me=k.G.fighters.find(f=>f.local&&!f.bot);me.inv=0;me.x=0;me.y=k.G.plats.find(q=>!q.soft).y;me.vx=0;})()`);
+await c.waitForTimeout(400);
+await c.evaluate(`(()=>{const k=${K};const A=k.G.fighters.find(f=>!f.local&&!f.bot);const me=k.G.fighters.find(f=>f.local);me.x=A.x+160;me.y=A.y;me.vx=0;me.face=-1;me.gadget='bom';me.atk=null;me.stun=0;})()`);
+const bb=await a.evaluate(`${K}.G.fighters.find(f=>f.local&&!f.bot).dmg`);
+await c.keyboard.press('KeyH');await c.waitForTimeout(1000);
+console.log('A schade door bom van C:',bb,'->',await a.evaluate(`${K}.G.fighters.find(f=>f.local&&!f.bot).dmg`));
 // KO: A on last life with huge damage, C smashes
 await a.evaluate(`(()=>{const k=${K};for(const f of k.G.fighters)if(f.bot){f.stocks=0;f.dead=true;f.out=true;}const me=k.G.fighters.find(f=>f.local&&!f.bot);me.stocks=1;me.dmg=400;me.inv=0;})()`);
 await a.waitForTimeout(300);
