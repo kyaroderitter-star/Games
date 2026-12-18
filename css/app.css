@@ -121,6 +121,7 @@ button{font:inherit;color:inherit}
 .btn.sun{background:var(--sun);border-color:var(--sun);color:#15161b}
 .btn[disabled]{opacity:.45;cursor:not-allowed}
 .gbody{display:grid;gap:20px;grid-template-columns:minmax(0,1fr) 320px;align-items:start;padding-bottom:40px}
+.gbody.wide{grid-template-columns:minmax(0,1fr)}.gbody.wide .side{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
 @media(max-width:900px){.gbody{grid-template-columns:minmax(0,1fr)}}
 .stage{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:clamp(10px,2.4vw,24px);min-height:360px;position:relative;box-shadow:var(--shadow);--g:var(--g)}
 .stage.arcade{padding:0;overflow:hidden;min-height:0}

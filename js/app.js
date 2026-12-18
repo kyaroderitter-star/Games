@@ -88,6 +88,8 @@
   };
   let me = merge(LS.get('pz:player', null), null);
   const myId = () => S.uid || 'me';
+  let guestTab = null;
+  const guestId = () => guestTab || (guestTab = 'g' + Math.random().toString(36).slice(2, 10));
   let refresh = null; // current view's refresher for live data
 
   function hdrs() {
@@ -909,7 +911,7 @@
   function playArcade(g) {
     setNav('');
     view.innerHTML = '<div class="wrap" style="--g:' + esc(g.color) + '"><div class="gtop"><a class="back" href="#" aria-label="Terug">←</a><div class="gname">' + icon(g) + '<div><h1>' + esc(g.name) + '</h1><small id="aBest"></small></div></div><div class="tools"><button class="btn" id="bHow">Uitleg</button></div></div>' +
-      '<div class="gbody"><div class="stage arcade" id="stage"></div><aside class="side"><div class="panel"><h3>Kantoorrecords</h3><div class="tabs"><button class="tab" data-s="all">Aller tijden</button><button class="tab" data-s="week">Deze week</button></div><div id="aBoard"></div></div></aside></div></div>';
+      '<div class="gbody' + (g.wide ? ' wide' : '') + '"><div class="stage arcade" id="stage"></div><aside class="side"><div class="panel"><h3>Kantoorrecords</h3><div class="tabs"><button class="tab" data-s="all">Aller tijden</button><button class="tab" data-s="week">Deze week</button></div><div id="aBoard"></div></div></aside></div></div>';
     let scope = 'all';
     const paint = () => {
       const a = me.arcade[g.id];
@@ -924,6 +926,12 @@
     const ctx = {
       get best() { return (me.arcade[g.id] && me.arcade[g.id].best) || 0; },
       officeBest() { const r = boardArcade(g.id, 'all')[0]; return r ? r.v : 0; },
+      // multiplayer helpers
+      player() { return { id: S.token ? S.uid : guestId(), uid: S.token ? S.uid : null, name: S.token ? S.name : 'Gast ' + guestId().slice(-3).toUpperCase(), photo: S.token ? photoOf(S.uid) : null, loggedIn: !!S.token }; },
+      photoOf(uid) { return uid ? photoOf(uid) : null; },
+      online: !!API,
+      room(o) { return API && P.net ? P.net.room(Object.assign({ url: API, key: CFG.supabaseKey }, o)) : null; },
+      login() { showLogin(); },
       finish({ score } = {}) {
         const s = Math.max(0, Math.floor(+score || 0));
         const r = recordArcade(g, s);
